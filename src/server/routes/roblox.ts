@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import crypto from 'crypto';
-import { archiveModeratedAssets, grantAssetPermissions, listCreatorAssets, scanCreatorAudioAssets, validateRobloxCredentials } from '../services/robloxService.js';
+import { archiveAssetsByDate, archiveModeratedAssets, grantAssetPermissions, listCreatorAssets, scanCreatorAudioAssets, validateRobloxCredentials } from '../services/robloxService.js';
 
 const router = Router();
 
@@ -254,6 +254,47 @@ router.post('/permissions/grant', async (req, res) => {
     return res.status(400).json({
       success: false,
       error: err.message || 'Gagal memberikan permission asset Roblox.'
+    });
+  }
+});
+
+router.post('/assets/archive', async (req, res) => {
+  try {
+    const {
+      apiKey,
+      accessToken,
+      creatorId,
+      creatorType = 'user',
+      assetType = 'Audio',
+      assetIds,
+      dateFilter
+    } = req.body;
+
+    const data = await archiveAssetsByDate({
+      apiKey,
+      accessToken,
+      creatorId,
+      creatorType,
+      assetType,
+      assetIds,
+      dateFilter
+    });
+
+    const successCount = data.results.filter(r => r.success).length;
+    const failCount = data.results.length - successCount;
+
+    return res.json({
+      success: failCount === 0,
+      data: {
+        ...data,
+        successCount,
+        failCount
+      }
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err.message || 'Gagal mengarsipkan asset Roblox.'
     });
   }
 });

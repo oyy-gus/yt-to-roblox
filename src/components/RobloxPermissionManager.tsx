@@ -97,6 +97,8 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
     return `${y}-${m}`;
   });
   const [scanSpeedValue, setScanSpeedValue] = useState<string>('');
+  const [archivingSingleId, setArchivingSingleId] = useState<string | null>(null);
+  const [isArchivingByDate, setIsArchivingByDate] = useState(false);
   const [scanResult, setScanResult] = useState<{
     jsonText: string;
     count: number;
@@ -130,9 +132,29 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
         a.assetType.toLowerCase() === tFilter;
       const matchesQuery =
         !q || a.displayName.toLowerCase().includes(q) || a.assetId.includes(q) || a.assetType.toLowerCase().includes(q);
-      return matchesType && matchesQuery;
+      let matchesDate = true;
+      if (scanDateMode !== 'all') {
+        if (!a.createTime) {
+          matchesDate = false;
+        } else {
+          const parsed = new Date(a.createTime);
+          if (Number.isNaN(parsed.getTime())) {
+            matchesDate = false;
+          } else {
+            const y = parsed.getFullYear();
+            const m = String(parsed.getMonth() + 1).padStart(2, '0');
+            const d = String(parsed.getDate()).padStart(2, '0');
+            if (scanDateMode === 'date' && scanDateValue) {
+              matchesDate = `${y}-${m}-${d}` === scanDateValue;
+            } else if (scanDateMode === 'month' && scanMonthValue) {
+              matchesDate = `${y}-${m}` === scanMonthValue;
+            }
+          }
+        }
+      }
+      return matchesType && matchesQuery && matchesDate;
     });
-  }, [assets, assetSearch, assetTypeFilter]);
+  }, [assets, assetSearch, assetTypeFilter, scanDateMode, scanDateValue, scanMonthValue]);
 
   const handleLoadAssets = async (append = false, overrideAssetType?: string) => {
     setErrorMsg(null);
@@ -287,6 +309,133 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
       setErrorMsg(err.message || 'Terjadi kesalahan saat mengarsipkan asset moderated.');
     } finally {
       setIsArchiving(false);
+    }
+  };
+
+  const handleArchiveSingle = async (asset: CreatorAssetItem) => {
+    setErrorMsg(null);
+    setArchiveMessage(null);
+    if (!hasAuth) {
+      setErrorMsg('Silakan login Roblox OAuth atau isi API Key terlebih dahulu.');
+      return;
+    }
+
+    setArchivingSingleId(asset.assetId);
+    try {
+      const res = await fetch(`${getNormalizedApiUrl()}/roblox/assets/archive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: robloxConfig.apiKey,
+          accessToken: robloxConfig.accessToken,
+          assetIds: [asset.assetId]
+        })
+      });
+
+      const json = await res.json();
+      if (!json.data) {
+        throw new Error(json.error || 'Gagal mengarsipkan asset.');
+      }
+
+      const first = json.data.results?.[0];
+      if (!first?.success) {
+        throw new Error(first?.error || `Gagal mengarsipkan asset ${asset.assetId}.`);
+      }
+
+      setAssets(prev => prev.map(a => (a.assetId === asset.assetId ? { ...a, state: 'Archived' } : a)));
+      setSelectedAssetIds(prev => prev.filter(id => id !== asset.assetId));
+      setArchiveMessage(`Asset "${asset.displayName}" (${asset.assetId}) berhasil diarsipkan.`);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Terjadi kesalahan saat mengarsipkan asset.');
+    } finally {
+      setArchivingSingleId(null);
+    }
+  };
+
+  const handleArchiveByDate = async (mode: 'selected' | 'dateFilter') => {
+    setErrorMsg(null);
+    setArchiveMessage(null);
+
+    if (!hasAuth) {
+      setErrorMsg('Silakan login Roblox OAuth atau isi API Key terlebih dahulu.');
+      return;
+    }
+
+    if (mode === 'selected') {
+      if (effectiveAssetIds.length === 0) {
+        setErrorMsg('Pilih atau masukkan minimal 1 Asset ID untuk diarsipkan.');
+        return;
+      }
+      if (typeof window !== 'undefined' && !window.confirm(`Arsipkan ${effectiveAssetIds.length} asset yang dipilih?`)) {
+        return;
+      }
+    } else {
+      if (scanDateMode === 'all') {
+        setErrorMsg('Pilih filter Tanggal/Bulan terlebih dahulu untuk mengarsipkan semua asset pada tanggal/bulan tersebut.');
+        return;
+      }
+      if (!robloxConfig.creatorId?.trim()) {
+        setErrorMsg('Creator ID (User ID atau Group ID) wajib diisi.');
+        return;
+      }
+      const label = scanDateMode === 'date' ? `tanggal ${scanDateValue}` : `bulan ${scanMonthValue}`;
+      if (typeof window !== 'undefined' && !window.confirm(`Yakin ingin mengarsipkan SEMUA asset ${assetTypeFilter} pada ${label}?`)) {
+        return;
+      }
+    }
+
+    setIsArchivingByDate(true);
+    try {
+      const res = await fetch(`${getNormalizedApiUrl()}/roblox/assets/archive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          mode === 'selected'
+            ? {
+                apiKey: robloxConfig.apiKey,
+                accessToken: robloxConfig.accessToken,
+                assetIds: effectiveAssetIds
+              }
+            : {
+                apiKey: robloxConfig.apiKey,
+                accessToken: robloxConfig.accessToken,
+                creatorId: robloxConfig.creatorId,
+                creatorType: robloxConfig.creatorType || 'user',
+                assetType: assetTypeFilter || 'Audio',
+                dateFilter: {
+                  mode: scanDateMode,
+                  date: scanDateMode === 'date' ? scanDateValue : undefined,
+                  month: scanDateMode === 'month' ? scanMonthValue : undefined,
+                  tzOffsetMinutes: new Date().getTimezoneOffset()
+                }
+              }
+        )
+      });
+
+      const json = await res.json();
+      if (!json.data) {
+        throw new Error(json.error || 'Gagal mengarsipkan asset.');
+      }
+
+      const { matchedCount, successCount, failCount, results } = json.data;
+      if (matchedCount === 0) {
+        setArchiveMessage('Tidak ada asset aktif yang cocok dengan filter tanggal/bulan tersebut.');
+      } else {
+        const archivedIds = new Set<string>(
+          (results || []).filter((r: any) => r.success).map((r: any) => String(r.assetId))
+        );
+        if (archivedIds.size > 0) {
+          setAssets(prev => prev.map(a => (archivedIds.has(a.assetId) ? { ...a, state: 'Archived' } : a)));
+          setSelectedAssetIds(prev => prev.filter(id => !archivedIds.has(id)));
+        }
+        setArchiveMessage(
+          `Berhasil mengarsipkan ${successCount} dari ${matchedCount} asset${failCount > 0 ? ` (${failCount} gagal)` : ''}.`
+        );
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Terjadi kesalahan saat mengarsipkan asset.');
+    } finally {
+      setIsArchivingByDate(false);
     }
   };
 
@@ -538,19 +687,43 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] text-neutral-400">ID: {asset.assetId}</div>
+                              <div className="text-[11px] text-neutral-400">
+                                ID: {asset.assetId}
+                                {asset.createTime && (
+                                  <span className="ml-2 text-neutral-500">
+                                    • {new Date(asset.createTime).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
-                          <a
-                            href={asset.assetUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="p-1 text-neutral-400 hover:text-white shrink-0"
-                            title="Buka di Creator Hub"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
+                          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                            {asset.state?.toLowerCase() !== 'archived' && (
+                              <button
+                                type="button"
+                                onClick={() => handleArchiveSingle(asset)}
+                                disabled={archivingSingleId === asset.assetId}
+                                title="Arsipkan asset ini (1-1)"
+                                className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[10px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                {archivingSingleId === asset.assetId ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Archive className="w-3 h-3" />
+                                )}
+                                <span>Archive</span>
+                              </button>
+                            )}
+                            <a
+                              href={asset.assetUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="p-1 text-neutral-400 hover:text-white"
+                              title="Buka di Creator Hub"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          </div>
                         </label>
                       );
                     })}
@@ -725,7 +898,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-neutral-200 font-semibold">
                 <Calendar className="w-4 h-4 text-emerald-400" />
-                <span>Filter Tanggal Scan Audio</span>
+                <span>Filter Tanggal &amp; Bulan (Scan / Daftar Asset / Archive)</span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
@@ -843,6 +1016,35 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                   <span>Scan Audio (JSON)</span>
                 </>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleArchiveByDate('selected')}
+              disabled={isArchivingByDate || effectiveAssetIds.length === 0}
+              className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
+            >
+              {isArchivingByDate ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Archive className="w-3.5 h-3.5" />
+              )}
+              <span>Archive Terpilih ({effectiveAssetIds.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleArchiveByDate('dateFilter')}
+              disabled={isArchivingByDate || scanDateMode === 'all'}
+              title={scanDateMode === 'all' ? 'Pilih filter Tanggal atau Bulan terlebih dahulu' : 'Arsipkan semua asset sesuai filter tanggal/bulan'}
+              className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
+            >
+              {isArchivingByDate ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Archive className="w-3.5 h-3.5" />
+              )}
+              <span>Archive Sesuai Tanggal/Bulan</span>
             </button>
 
             <button

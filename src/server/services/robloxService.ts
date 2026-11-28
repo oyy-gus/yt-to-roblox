@@ -269,14 +269,14 @@ export async function grantAssetPermissions({
   for (const targetId of parsedTargets) {
     for (let i = 0; i < parsedAssets.length; i += CHUNK_SIZE) {
       const assetChunk = parsedAssets.slice(i, i + CHUNK_SIZE);
-      const requestsPayload = assetChunk.map(assetId => ({
-        assetId,
-        subject: {
-          subjectType,
-          subjectId: targetId
-        },
-        action
-      }));
+      const payload = {
+        subjectType: String(subjectType),
+        subjectId: String(targetId),
+        action,
+        requests: assetChunk.map(assetId => ({
+          assetId: String(assetId)
+        }))
+      };
 
       try {
         const res = await fetch(ROBLOX_ASSET_PERMISSIONS_API, {
@@ -285,7 +285,7 @@ export async function grantAssetPermissions({
             ...authHeaders,
             'Content-Type': 'application/json'
           },
-          body: JSON.stringify({ requests: requestsPayload })
+          body: JSON.stringify(payload)
         });
 
         const data = await res.json().catch(() => ({})) as any;
@@ -296,9 +296,6 @@ export async function grantAssetPermissions({
             ? rawErr
             : (rawErr?.message || rawErr?.code || '');
           let errMsg = String(data?.message || errDetail || `HTTP ${res.status}`);
-          if (errMsg.toLowerCase().includes('subjecttype')) {
-            errMsg = `Roblox menolak target "${subjectType}" (${errMsg}). Untuk Audio, gunakan target Universe ID (ID Experience/Game Roblox).`;
-          }
           if (res.status === 401) {
             errMsg = accessToken
               ? 'Sesi OAuth kedaluwarsa atau belum memiliki izin asset:write.'
@@ -312,9 +309,23 @@ export async function grantAssetPermissions({
           continue;
         }
 
+        const errorByAsset = new Map<string, string>();
+        if (Array.isArray(data?.errors)) {
+          for (const item of data.errors) {
+            const id = String(item?.assetId || '');
+            const msg = String(item?.error?.message || item?.message || item?.error || 'Gagal memberikan permission');
+            if (id) errorByAsset.set(id, msg);
+          }
+        }
+
         console.log(`[ROBLOX] Granted ${action} permission on ${assetChunk.length} asset(s) to ${subjectType} ${targetId}`);
         for (const assetId of assetChunk) {
-          results.push({ assetId, targetType: subjectType, targetId, success: true });
+          const itemErr = errorByAsset.get(String(assetId));
+          if (itemErr) {
+            results.push({ assetId, targetType: subjectType, targetId, success: false, error: itemErr });
+          } else {
+            results.push({ assetId, targetType: subjectType, targetId, success: true });
+          }
         }
       } catch (err: any) {
         const msg = err?.message || 'Gagal menghubungi Roblox Asset Permissions API.';
@@ -603,6 +614,93 @@ export async function archiveModeratedAssets({
     results,
     scannedCount: allAssets.length,
     moderatedCount: moderatedAssets.length
+  };
+}
+
+export async function archiveAssetsByDate({
+  apiKey,
+  accessToken,
+  creatorId,
+  creatorType = 'user',
+  assetType = 'Audio',
+  assetIds,
+  dateFilter
+}: {
+  apiKey?: string;
+  accessToken?: string;
+  creatorId?: string;
+  creatorType?: 'user' | 'group';
+  assetType?: string;
+  assetIds?: string | string[];
+  dateFilter?: ScanDateFilter;
+}): Promise<{ results: ArchiveAssetResult[]; scannedCount: number; matchedCount: number; skippedDateFilter: number }> {
+  const explicitIds = parseNumericIds(assetIds);
+  const results: ArchiveAssetResult[] = [];
+  const batchSize = 5;
+
+  if (explicitIds.length > 0) {
+    for (let i = 0; i < explicitIds.length; i += batchSize) {
+      const batch = explicitIds.slice(i, i + batchSize);
+      const batchRes = await Promise.all(
+        batch.map(assetId => archiveAsset({ apiKey, accessToken, assetId }))
+      );
+      results.push(...batchRes);
+    }
+    return {
+      results,
+      scannedCount: explicitIds.length,
+      matchedCount: explicitIds.length,
+      skippedDateFilter: 0
+    };
+  }
+
+  if (!dateFilter || dateFilter.mode === 'all') {
+    throw new Error('Pilih mode tanggal atau bulan terlebih dahulu untuk mengarsipkan semua asset sesuai tanggal.');
+  }
+  if (!creatorId || !creatorId.trim()) {
+    throw new Error('Creator ID (User ID atau Group ID) wajib diisi.');
+  }
+
+  const allAssets: CreatorAssetItem[] = [];
+  let pageToken: string | undefined = undefined;
+  let pages = 0;
+
+  do {
+    const page = await listCreatorAssets({
+      apiKey,
+      accessToken,
+      creatorId,
+      creatorType,
+      assetType,
+      pageToken,
+      maxPageSize: 100
+    });
+    allAssets.push(...page.assets);
+    pageToken = page.nextPageToken;
+    pages++;
+  } while (pageToken && pages < 20);
+
+  const matchedAssets = allAssets.filter(asset => {
+    const isAlreadyArchived = String(asset.state || '').toLowerCase() === 'archived';
+    if (isAlreadyArchived) return false;
+    return matchesScanDateFilter(asset.createTime, dateFilter);
+  });
+
+  const skippedDateFilter = allAssets.length - matchedAssets.length;
+
+  for (let i = 0; i < matchedAssets.length; i += batchSize) {
+    const batch = matchedAssets.slice(i, i + batchSize);
+    const batchRes = await Promise.all(
+      batch.map(asset => archiveAsset({ apiKey, accessToken, assetId: asset.assetId }))
+    );
+    results.push(...batchRes);
+  }
+
+  return {
+    results,
+    scannedCount: allAssets.length,
+    matchedCount: matchedAssets.length,
+    skippedDateFilter
   };
 }
 

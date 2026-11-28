@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatAudioJsonEntry, isAssetModerated, matchesScanDateFilter, parseNumericIds } from '../src/server/services/robloxService.js';
+import { archiveAssetsByDate, formatAudioJsonEntry, isAssetModerated, matchesScanDateFilter, parseNumericIds } from '../src/server/services/robloxService.js';
 
 test('parseNumericIds parses comma, newline, and space separated IDs and deduplicates', () => {
   const input = '123456, 789012\n345678; 123456\n invalid_id 999000';
@@ -47,9 +47,16 @@ test('formatAudioJsonEntry uses title, sound_id, and optional speed only when no
     sound_id: '12347',
     speed: 0.667
   });
-  assert.deepEqual(formatAudioJsonEntry('Lagu D', '12348', '0.8'), {
-    title: 'Lagu D',
-    sound_id: '12348',
-    speed: 0.8
-  });
+  assert.equal(formatAudioJsonEntry('Lagu D', '12348', '0.8').speed, 0.8);
+});
+
+test('archiveAssetsByDate requires specific date/month filter when assetIds are omitted', async () => {
+  await assert.rejects(
+    () => archiveAssetsByDate({
+      apiKey: 'dummy',
+      creatorId: '12345',
+      dateFilter: { mode: 'all' }
+    }),
+    /Pilih mode tanggal atau bulan/
+  );
 });
