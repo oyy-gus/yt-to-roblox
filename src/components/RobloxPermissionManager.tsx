@@ -19,6 +19,7 @@ import {
   Calendar
 } from 'lucide-react';
 import { getNormalizedApiUrl } from '../utils/api';
+import { formatAudioExportList } from '../utils/audioExportFormatter';
 import type { PermissionGrantResult, PermissionSubjectType, RobloxConfig } from '../types/index.js';
 
 interface CreatorAssetItem {
@@ -50,7 +51,8 @@ function parseIds(raw: string): string[] {
 }
 
 export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig }: RobloxPermissionManagerProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(true);
+  const [subTab, setSubTab] = useState<'scan' | 'moderate' | 'permission'>('scan');
   const [assetSourceMode, setAssetSourceMode] = useState<'account' | 'manual'>('account');
   const [manualAssetIdsText, setManualAssetIdsText] = useState('');
 
@@ -81,6 +83,11 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
   const [assetTypeFilter, setAssetTypeFilter] = useState<string>('Audio');
   const [isGranting, setIsGranting] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
+  const [isScanningModerated, setIsScanningModerated] = useState(false);
+  const [moderatedScanResult, setModeratedScanResult] = useState<{
+    scannedCount: number;
+    moderatedAssets: CreatorAssetItem[];
+  } | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanDateMode, setScanDateMode] = useState<'all' | 'date' | 'month'>('all');
   const [scanDateValue, setScanDateValue] = useState<string>(() => {
@@ -264,7 +271,56 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
     }
   };
 
-  const handleArchiveModerated = async () => {
+  const handleScanModerated = async () => {
+    setErrorMsg(null);
+    setArchiveMessage(null);
+    setModeratedScanResult(null);
+
+    if (!hasAuth) {
+      setErrorMsg('Silakan login Roblox OAuth atau isi API Key terlebih dahulu.');
+      return;
+    }
+    if (!robloxConfig.creatorId?.trim()) {
+      setErrorMsg('Creator ID (User ID atau Group ID) wajib diisi untuk memindai asset moderated.');
+      return;
+    }
+
+    setIsScanningModerated(true);
+    try {
+      const res = await fetch(`${getNormalizedApiUrl()}/roblox/assets/scan-moderated`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: robloxConfig.apiKey,
+          accessToken: robloxConfig.accessToken,
+          creatorId: robloxConfig.creatorId,
+          creatorType: robloxConfig.creatorType || 'user',
+          assetType: assetTypeFilter || 'All'
+        })
+      });
+
+      const json = await res.json();
+      if (!json.success || !json.data) {
+        throw new Error(json.error || 'Gagal memindai asset moderated.');
+      }
+
+      const { scannedCount, moderatedAssets } = json.data;
+      setModeratedScanResult({
+        scannedCount: scannedCount || 0,
+        moderatedAssets: Array.isArray(moderatedAssets) ? moderatedAssets : []
+      });
+
+      if (!moderatedAssets || moderatedAssets.length === 0) {
+        setArchiveMessage(`Dipindai ${scannedCount} asset: tidak ditemukan asset moderated yang belum diarsipkan.`);
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Terjadi kesalahan saat memindai asset moderated.');
+    } finally {
+      setIsScanningModerated(false);
+    }
+  };
+
+  const handleArchiveModerated = async (explicitAssetIds?: string[]) => {
     setErrorMsg(null);
     setArchiveMessage(null);
 
@@ -272,7 +328,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
       setErrorMsg('Silakan login Roblox OAuth atau isi API Key terlebih dahulu.');
       return;
     }
-    if (!robloxConfig.creatorId?.trim()) {
+    if (!explicitAssetIds?.length && !robloxConfig.creatorId?.trim()) {
       setErrorMsg('Creator ID (User ID atau Group ID) wajib diisi untuk memindai asset moderated.');
       return;
     }
@@ -287,7 +343,8 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
           accessToken: robloxConfig.accessToken,
           creatorId: robloxConfig.creatorId,
           creatorType: robloxConfig.creatorType || 'user',
-          assetType: assetTypeFilter || 'All'
+          assetType: assetTypeFilter || 'All',
+          assetIds: explicitAssetIds && explicitAssetIds.length > 0 ? explicitAssetIds : undefined
         })
       });
 
@@ -302,6 +359,9 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
           ? `Dipindai ${scannedCount} asset: tidak ditemukan asset moderated yang belum diarsipkan.`
           : `Dipindai ${scannedCount} asset: ${moderatedCount} moderated, ${successCount} berhasil diarsipkan${failCount > 0 ? `, ${failCount} gagal` : ''}.`
       );
+      if (successCount > 0) {
+        setModeratedScanResult(null);
+      }
       if (assets.length > 0 && successCount > 0) {
         handleLoadAssets(false);
       }
@@ -479,7 +539,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
 
       const audios = json.data.audios || [];
       setScanResult({
-        jsonText: JSON.stringify(audios, null, 2),
+        jsonText: formatAudioExportList(audios),
         count: audios.length,
         skippedModerated: json.data.skippedModerated || 0,
         skippedDateFilter: json.data.skippedDateFilter || 0
@@ -530,6 +590,45 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
 
       {isOpen && (
         <div className="pt-4 border-t border-white/[0.08] space-y-4">
+          <div className="flex flex-wrap items-center gap-1.5 bg-black/35 p-1.5 rounded-2xl border border-white/[0.07]">
+            <button
+              type="button"
+              onClick={() => setSubTab('scan')}
+              className={`flex-1 min-w-[130px] px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                subTab === 'scan'
+                  ? 'bg-emerald-500 text-black shadow-sm'
+                  : 'text-neutral-300 hover:text-white hover:bg-white/[0.05]'
+              }`}
+            >
+              <FileJson className="w-3.5 h-3.5" />
+              <span>Scan Audio</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('moderate')}
+              className={`flex-1 min-w-[150px] px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                subTab === 'moderate'
+                  ? 'bg-rose-500 text-white shadow-sm'
+                  : 'text-neutral-300 hover:text-white hover:bg-white/[0.05]'
+              }`}
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span>Moderasi &amp; Archive</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('permission')}
+              className={`flex-1 min-w-[150px] px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                subTab === 'permission'
+                  ? 'bg-[#f59e0b] text-black shadow-sm'
+                  : 'text-neutral-300 hover:text-white hover:bg-white/[0.05]'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Permission &amp; Asset</span>
+            </button>
+          </div>
+
           <div className="rounded-2xl bg-black/25 border border-white/[0.08] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="flex items-center gap-2.5 text-xs font-semibold text-amber-200 cursor-pointer">
               <input
@@ -553,6 +652,8 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
               <span>Auto-Archive otomatis jika upload terkena moderasi</span>
             </label>
           </div>
+          {subTab === 'permission' && (
+            <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 bg-black/30 p-1 rounded-xl border border-white/[0.06]">
               <button
@@ -802,6 +903,8 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
               />
             </div>
           </div>
+            </>
+          )}
 
           {errorMsg && (
             <div className="rounded-xl p-3 border border-rose-500/30 bg-rose-500/10 text-rose-200 text-xs flex items-center gap-2">
@@ -845,7 +948,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
             </div>
           )}
 
-          {scanResult && (
+          {subTab === 'scan' && scanResult && (
             <div className="rounded-xl p-3.5 border border-emerald-500/25 bg-black/35 space-y-2.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-emerald-300 font-semibold">
@@ -891,6 +994,72 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
               <pre className="max-h-56 overflow-auto rounded-lg bg-[#0c0d12] p-3 text-[11px] text-emerald-200 border border-white/[0.06]">
                 {scanResult.jsonText}
               </pre>
+            </div>
+          )}
+
+          {subTab === 'moderate' && moderatedScanResult && moderatedScanResult.moderatedAssets.length > 0 && (
+            <div className="rounded-xl p-4 border border-rose-500/30 bg-rose-500/[0.06] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-rose-300">
+                    Hasil Scan Moderated: {moderatedScanResult.moderatedAssets.length} asset terkena moderasi
+                  </div>
+                  <div className="text-[11px] text-neutral-400">
+                    Total {moderatedScanResult.scannedCount} asset dipindai. Periksa daftar di bawah sebelum mengarsipkan.
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleArchiveModerated(moderatedScanResult.moderatedAssets.map(a => a.assetId))}
+                    disabled={isArchiving}
+                    className="px-3.5 py-1.5 rounded-full bg-rose-500 hover:bg-rose-400 disabled:opacity-45 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {isArchiving ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Mengarsipkan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Archive className="w-3 h-3" />
+                        <span>Arsipkan Semua ({moderatedScanResult.moderatedAssets.length})</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModeratedScanResult(null)}
+                    className="px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-neutral-300 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                {moderatedScanResult.moderatedAssets.map(asset => (
+                  <div
+                    key={asset.assetId}
+                    className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-[#0c0d12]/80 border border-white/[0.06] text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-white font-medium truncate">{asset.displayName}</p>
+                      <p className="text-[11px] text-neutral-400 font-mono">
+                        ID: {asset.assetId} • <span className="text-rose-400">{asset.moderationState}</span>
+                      </p>
+                    </div>
+                    <a
+                      href={asset.assetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-neutral-400 hover:text-amber-300 shrink-0"
+                      title="Buka di Roblox"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -984,106 +1153,137 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/[0.06]">
-              <label className="text-[11px] text-neutral-400">Speed (Opsional):</label>
-              <select
-                value={scanSpeedValue}
-                onChange={(e) => setScanSpeedValue(e.target.value)}
-                className="music-input rounded-xl px-3 py-1 text-xs text-neutral-200"
-              >
-                <option value="" className="bg-[#181922]">Normal (tanpa speed)</option>
-                <option value="0.8" className="bg-[#181922]">Bypass 25% (speed = 0.8)</option>
-                <option value="0.667" className="bg-[#181922]">Bypass 50% (speed = 0.667)</option>
-              </select>
-            </div>
+            {subTab === 'scan' && (
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/[0.06]">
+                <label className="text-[11px] text-neutral-400">Speed (Opsional):</label>
+                <select
+                  value={scanSpeedValue}
+                  onChange={(e) => setScanSpeedValue(e.target.value)}
+                  className="music-input rounded-xl px-3 py-1 text-xs text-neutral-200"
+                >
+                  <option value="" className="bg-[#181922]">Normal (tanpa speed)</option>
+                  <option value="0.8" className="bg-[#181922]">Bypass 25% (speed = 0.8)</option>
+                  <option value="0.667" className="bg-[#181922]">Bypass 50% (speed = 0.667)</option>
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={handleScanAudioJson}
-              disabled={isScanning}
-              className="btn-glass px-4 py-2.5 text-xs font-semibold text-emerald-300 hover:text-emerald-200 border-emerald-500/30 flex items-center gap-2 cursor-pointer"
-            >
-              {isScanning ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Scanning Audio...</span>
-                </>
-              ) : (
-                <>
-                  <FileJson className="w-3.5 h-3.5" />
-                  <span>Scan Audio (JSON)</span>
-                </>
-              )}
-            </button>
+            {subTab === 'scan' && (
+              <button
+                type="button"
+                onClick={handleScanAudioJson}
+                disabled={isScanning}
+                className="px-5 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-black text-xs font-bold flex items-center gap-2 shadow-lg shadow-emerald-500/20 cursor-pointer"
+              >
+                {isScanning ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Scanning Audio...</span>
+                  </>
+                ) : (
+                  <>
+                    <FileJson className="w-3.5 h-3.5" />
+                    <span>Scan Audio (JSON)</span>
+                  </>
+                )}
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => handleArchiveByDate('selected')}
-              disabled={isArchivingByDate || effectiveAssetIds.length === 0}
-              className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
-            >
-              {isArchivingByDate ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Archive className="w-3.5 h-3.5" />
-              )}
-              <span>Archive Terpilih ({effectiveAssetIds.length})</span>
-            </button>
+            {subTab === 'moderate' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleArchiveByDate('dateFilter')}
+                  disabled={isArchivingByDate || scanDateMode === 'all'}
+                  title={scanDateMode === 'all' ? 'Pilih filter Tanggal atau Bulan terlebih dahulu' : 'Arsipkan semua asset sesuai filter tanggal/bulan'}
+                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
+                >
+                  {isArchivingByDate ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Archive className="w-3.5 h-3.5" />
+                  )}
+                  <span>Archive Sesuai Tanggal/Bulan</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => handleArchiveByDate('dateFilter')}
-              disabled={isArchivingByDate || scanDateMode === 'all'}
-              title={scanDateMode === 'all' ? 'Pilih filter Tanggal atau Bulan terlebih dahulu' : 'Arsipkan semua asset sesuai filter tanggal/bulan'}
-              className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
-            >
-              {isArchivingByDate ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Archive className="w-3.5 h-3.5" />
-              )}
-              <span>Archive Sesuai Tanggal/Bulan</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={handleScanModerated}
+                  disabled={isScanningModerated}
+                  className="px-4 py-2.5 rounded-full bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-black text-xs font-bold flex items-center gap-2 cursor-pointer"
+                >
+                  {isScanningModerated ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Memindai Moderated...</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Scan Asset Moderated</span>
+                    </>
+                  )}
+                </button>
 
-            <button
-              type="button"
-              onClick={handleArchiveModerated}
-              disabled={isArchiving}
-              className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer"
-            >
-              {isArchiving ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Memindai &amp; Mengarsipkan...</span>
-                </>
-              ) : (
-                <>
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>Auto-Archive Asset Moderated</span>
-                </>
-              )}
-            </button>
+                <button
+                  type="button"
+                  onClick={() => handleArchiveModerated()}
+                  disabled={isArchiving}
+                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer"
+                >
+                  {isArchiving ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Memindai &amp; Mengarsipkan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>Auto-Archive Langsung</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
 
-            <button
-              type="button"
-              onClick={handleGrantPermissions}
-              disabled={isGranting || effectiveAssetIds.length === 0 || parsedTargetIds.length === 0}
-              className="px-5 py-2.5 rounded-full bg-[#f59e0b] hover:bg-[#d97706] disabled:opacity-45 text-black font-bold text-xs flex items-center gap-2 shadow-lg shadow-[#f59e0b]/25 cursor-pointer"
-            >
-              {isGranting ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Menerapkan Permission...</span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Terapkan Permission Sekarang</span>
-                </>
-              )}
-            </button>
+            {subTab === 'permission' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleArchiveByDate('selected')}
+                  disabled={isArchivingByDate || effectiveAssetIds.length === 0}
+                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
+                >
+                  {isArchivingByDate ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Archive className="w-3.5 h-3.5" />
+                  )}
+                  <span>Archive Terpilih ({effectiveAssetIds.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleGrantPermissions}
+                  disabled={isGranting || effectiveAssetIds.length === 0 || parsedTargetIds.length === 0}
+                  className="px-5 py-2.5 rounded-full bg-[#f59e0b] hover:bg-[#d97706] disabled:opacity-45 text-black font-bold text-xs flex items-center gap-2 shadow-lg shadow-[#f59e0b]/25 cursor-pointer"
+                >
+                  {isGranting ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Menerapkan Permission...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Terapkan Permission Sekarang</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}

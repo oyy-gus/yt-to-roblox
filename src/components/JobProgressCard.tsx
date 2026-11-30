@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Loader2, CheckCircle2, XCircle, Ban, Copy, Check, ExternalLink, CloudUpload, FileJson, Download } from 'lucide-react';
+import { formatAudioExportList } from '../utils/audioExportFormatter';
 import type { JobProgressData } from '../types/index.js';
 
 interface JobProgressCardProps {
@@ -237,7 +238,7 @@ export default function JobProgressCard({ job, onCancelJob }: JobProgressCardPro
             }
             return entry;
           });
-        const uploadedJsonText = JSON.stringify(uploadedJsonList, null, 2);
+        const uploadedJsonText = formatAudioExportList(uploadedJsonList);
 
         return (
           <div className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.08] p-5 space-y-3.5">

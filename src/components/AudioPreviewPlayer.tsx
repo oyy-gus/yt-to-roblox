@@ -18,6 +18,7 @@ declare global {
   interface Window {
     YT?: any;
     onYouTubeIframeAPIReady?: () => void;
+    SC?: any;
   }
 }
 
@@ -59,6 +60,9 @@ export default function AudioPreviewPlayer({ track, initialPitch = '0', onClose 
   const domId = `yt-preview-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   const playerRef = useRef<any>(null);
+  const scWidgetRef = useRef<any>(null);
+  const scIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const isSoundCloud = Boolean(track?.url?.includes('soundcloud.com'));
   const volumeRef = useRef(volume);
   const playbackRateRef = useRef(playbackRate);
   const trackRef = useRef(track);
@@ -86,6 +90,72 @@ export default function AudioPreviewPlayer({ track, initialPitch = '0', onClose 
   useEffect(() => {
     const currentTrack = trackRef.current;
     if (!currentTrack || !currentTrack.id) return;
+
+    setEmbedError(false);
+    setIsLoading(true);
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(currentTrack.durationSec || 0);
+
+    if (currentTrack.url && currentTrack.url.includes('soundcloud.com')) {
+      scWidgetRef.current = null;
+      const initSoundCloud = () => {
+        if (!window.SC?.Widget || !scIframeRef.current) return;
+        const widget = window.SC.Widget(scIframeRef.current);
+        scWidgetRef.current = widget;
+
+        widget.bind(window.SC.Widget.Events.READY, () => {
+          setIsLoading(false);
+          widget.setVolume(isMuted ? 0 : volumeRef.current);
+          widget.getDuration((durMs: number) => {
+            if (durMs > 0) setDuration(durMs / 1000);
+          });
+          widget.play();
+        });
+        widget.bind(window.SC.Widget.Events.PLAY, () => {
+          setIsPlaying(true);
+          setIsLoading(false);
+        });
+        widget.bind(window.SC.Widget.Events.PAUSE, () => {
+          setIsPlaying(false);
+        });
+        widget.bind(window.SC.Widget.Events.FINISH, () => {
+          setIsPlaying(false);
+          setCurrentTime(0);
+        });
+        widget.bind(window.SC.Widget.Events.PLAY_PROGRESS, (ev: any) => {
+          if (typeof ev?.currentPosition === 'number') {
+            setCurrentTime(ev.currentPosition / 1000);
+          }
+        });
+        widget.bind(window.SC.Widget.Events.ERROR, () => {
+          setIsLoading(false);
+          setEmbedError(true);
+        });
+      };
+
+      if (window.SC?.Widget) {
+        setTimeout(initSoundCloud, 50);
+      } else {
+        let script = document.getElementById('sc-widget-api') as HTMLScriptElement | null;
+        if (!script) {
+          script = document.createElement('script');
+          script.id = 'sc-widget-api';
+          script.src = 'https://w.soundcloud.com/player/api.js';
+          document.body.appendChild(script);
+        }
+        script.addEventListener('load', initSoundCloud, { once: true });
+      }
+
+      return () => {
+        try {
+          if (scWidgetRef.current && window.SC?.Widget?.Events) {
+            scWidgetRef.current.pause();
+          }
+        } catch {}
+        scWidgetRef.current = null;
+      };
+    }
 
     const initPlayer = () => {
       if (!window.YT || !window.YT.Player) return;
@@ -179,6 +249,12 @@ export default function AudioPreviewPlayer({ track, initialPitch = '0', onClose 
   }, [isPlaying]);
 
   const togglePlay = () => {
+    if (isSoundCloud && scWidgetRef.current) {
+      try {
+        scWidgetRef.current.toggle();
+      } catch {}
+      return;
+    }
     if (!playerRef.current) return;
     try {
       if (isPlaying) {
@@ -192,6 +268,12 @@ export default function AudioPreviewPlayer({ track, initialPitch = '0', onClose 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newTime = parseFloat(e.target.value);
     setCurrentTime(newTime);
+    if (isSoundCloud && scWidgetRef.current) {
+      try {
+        scWidgetRef.current.seekTo(newTime * 1000);
+      } catch {}
+      return;
+    }
     if (playerRef.current && playerRef.current.seekTo) {
       try {
         playerRef.current.seekTo(newTime, true);
@@ -202,6 +284,13 @@ export default function AudioPreviewPlayer({ track, initialPitch = '0', onClose 
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newVol = parseInt(e.target.value, 10);
     setVolume(newVol);
+    if (isSoundCloud && scWidgetRef.current) {
+      try {
+        scWidgetRef.current.setVolume(newVol);
+        if (newVol > 0 && isMuted) setIsMuted(false);
+      } catch {}
+      return;
+    }
     if (playerRef.current && playerRef.current.setVolume) {
       try {
         playerRef.current.setVolume(newVol);
@@ -214,6 +303,18 @@ export default function AudioPreviewPlayer({ track, initialPitch = '0', onClose 
   };
 
   const toggleMute = () => {
+    if (isSoundCloud && scWidgetRef.current) {
+      try {
+        if (isMuted) {
+          scWidgetRef.current.setVolume(volume);
+          setIsMuted(false);
+        } else {
+          scWidgetRef.current.setVolume(0);
+          setIsMuted(true);
+        }
+      } catch {}
+      return;
+    }
     if (!playerRef.current) return;
     try {
       if (isMuted) {
@@ -245,10 +346,20 @@ export default function AudioPreviewPlayer({ track, initialPitch = '0', onClose 
   if (!track) return null;
 
   return (
-    <div className="fixed bottom-5 left-4 right-4 max-w-4xl mx-auto z-50 animate-in fade-in slide-in-from-bottom-4 duration-300">
+    <div className="fixed bottom-3 sm:bottom-5 left-3 right-3 sm:left-4 sm:right-4 max-w-4xl mx-auto z-50 animate-in fade-in slide-in-from-bottom-4 duration-300 pb-safe">
       <div id={domId} className="hidden" />
+      {isSoundCloud && track.url && (
+        <iframe
+          ref={scIframeRef}
+          key={track.id}
+          title="SoundCloud Preview"
+          className="hidden"
+          allow="autoplay"
+          src={`https://w.soundcloud.com/player/?url=${encodeURIComponent(track.url)}&auto_play=true&hide_related=true&show_comments=false&show_user=false&show_reposts=false&show_teaser=false&visual=false`}
+        />
+      )}
 
-      <div className="rounded-full bg-[#151620]/95 backdrop-blur-2xl border border-white/15 px-4 sm:px-6 py-3 shadow-2xl shadow-black/80 text-white flex flex-col md:flex-row items-center justify-between gap-4">
+      <div className="rounded-3xl sm:rounded-full bg-[#11131c]/95 backdrop-blur-2xl border border-white/15 px-4 sm:px-6 py-3 shadow-2xl shadow-black/80 text-white flex flex-col md:flex-row items-center justify-between gap-3 sm:gap-4">
         <div className="flex items-center gap-3.5 min-w-0 w-full md:w-auto flex-1">
           <div className="relative w-11 h-11 rounded-full bg-[#202130] shrink-0 overflow-hidden shadow-md">
             {track.thumbnail ? (
@@ -379,7 +490,9 @@ export default function AudioPreviewPlayer({ track, initialPitch = '0', onClose 
       {embedError && (
         <div className="mt-2 text-center">
           <span className="text-[11px] bg-red-950/80 text-red-300 border border-red-500/30 px-3 py-1 rounded-full">
-            Video YouTube ini tidak mengizinkan pemutaran via embed langsung. Anda tetap dapat mengunduhnya secara penuh.
+            {track.url?.includes('soundcloud.com')
+              ? 'Preview langsung hanya tersedia untuk YouTube. Anda tetap dapat mengunduh & upload track SoundCloud ini secara penuh.'
+              : 'Video YouTube ini tidak mengizinkan pemutaran via embed langsung. Anda tetap dapat mengunduhnya secara penuh.'}
           </span>
         </div>
       )}

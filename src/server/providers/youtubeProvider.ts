@@ -21,10 +21,42 @@ export function isPrivateYouTubeVideo(info: {
   return /^\[?\s*private video\s*\]?$/i.test(title);
 }
 
+export function isUnavailableYouTubeTrack(info: {
+  title?: string | null;
+  availability?: string | null;
+  privacyStatus?: string | null;
+  url?: string | null;
+}): boolean {
+  if (isPrivateYouTubeVideo(info)) {
+    return true;
+  }
+
+  const availability = String(info.availability || '').trim().toLowerCase();
+  if (['private', 'unavailable', 'deleted'].includes(availability)) {
+    return true;
+  }
+
+  const title = String(info.title || '').trim();
+  if (!title || /^untitled(\s+track)?$/i.test(title)) {
+    return true;
+  }
+
+  if (/^\[?\s*(deleted|unavailable|removed|private)\s+video\s*\]?$/i.test(title)) {
+    return true;
+  }
+
+  if (info.url !== undefined && (!info.url || !String(info.url).trim())) {
+    return true;
+  }
+
+  return false;
+}
+
 export class YouTubeProviderAdapter extends BaseProviderAdapter {
   private mockAdapter: MockProviderAdapter;
   private forceMock: boolean;
   private executable: string;
+  private scClientId: { value: string; expiresAt: number } | null = null;
 
   constructor() {
     super('YouTubeProvider');
@@ -54,8 +86,9 @@ export class YouTubeProviderAdapter extends BaseProviderAdapter {
       return this.mockAdapter.analyzeUrl(urlInfo);
     }
 
+    const isSoundCloud = Boolean(urlInfo.domain?.includes('soundcloud.com'));
     const apiKey = (process.env.YOUTUBE_API_KEY || '').trim();
-    if (apiKey) {
+    if (apiKey && !isSoundCloud) {
       try {
         const apiMetadata = await this._fetchWithYouTubeDataApi(urlInfo, apiKey);
         if (apiMetadata) {
@@ -69,7 +102,14 @@ export class YouTubeProviderAdapter extends BaseProviderAdapter {
     try {
       const metadata = await this._executeYtDlpJson(urlInfo.normalizedUrl || '');
       if (!metadata) {
-        throw new Error('Tidak ada metadata yang dikembalikan dari YouTube.');
+        throw new Error('Tidak ada metadata yang dikembalikan.');
+      }
+      if (
+        metadata._type === 'playlist' &&
+        Array.isArray(metadata.entries) &&
+        (isSoundCloud || String(metadata.extractor || metadata.extractor_key || '').toLowerCase().includes('soundcloud'))
+      ) {
+        await this._hydrateSoundCloudPlaylistEntries(metadata.entries);
       }
       return this._formatYtDlpMetadata(metadata, urlInfo);
     } catch (err: any) {
@@ -117,6 +157,11 @@ export class YouTubeProviderAdapter extends BaseProviderAdapter {
           isPrivate: isPrivateYouTubeVideo({
             title,
             privacyStatus: item.status?.privacyStatus
+          }),
+          isUnavailable: isUnavailableYouTubeTrack({
+            title,
+            privacyStatus: item.status?.privacyStatus,
+            url: vId ? `https://www.youtube.com/watch?v=${vId}` : undefined
           })
         };
       });
@@ -259,33 +304,108 @@ export class YouTubeProviderAdapter extends BaseProviderAdapter {
     });
   }
 
+  private async _getSoundCloudClientId(): Promise<string | null> {
+    if (this.scClientId && Date.now() < this.scClientId.expiresAt) {
+      return this.scClientId.value;
+    }
+    try {
+      const html = await fetch('https://soundcloud.com').then(r => r.text());
+      const scripts = [...html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"']+\.js/g)].map(m => m[0]);
+      for (const scriptUrl of scripts.slice(-5)) {
+        const js = await fetch(scriptUrl).then(r => r.text());
+        const m = js.match(/client_id\s*:\s*["']([a-zA-Z0-9]{20,})["']/);
+        if (m) {
+          this.scClientId = { value: m[1], expiresAt: Date.now() + 60 * 60 * 1000 };
+          return m[1];
+        }
+      }
+    } catch {
+    }
+    return null;
+  }
+
+  private async _hydrateSoundCloudPlaylistEntries(entries: any[]): Promise<void> {
+    const missing = entries.filter(e => e && e.id && !e.title && /^\d+$/.test(String(e.id)));
+    if (missing.length === 0) return;
+
+    const clientId = await this._getSoundCloudClientId();
+    if (!clientId) return;
+
+    const byId = new Map<string, any>();
+    for (let i = 0; i < missing.length; i += 50) {
+      const ids = missing.slice(i, i + 50).map(e => String(e.id)).join(',');
+      try {
+        const res = await fetch(`https://api-v2.soundcloud.com/tracks?ids=${ids}&client_id=${clientId}`);
+        if (!res.ok) continue;
+        const tracks = await res.json() as any[];
+        if (Array.isArray(tracks)) {
+          for (const t of tracks) {
+            if (t && t.id) byId.set(String(t.id), t);
+          }
+        }
+      } catch {
+      }
+    }
+
+    for (const entry of entries) {
+      if (!entry || !entry.id) continue;
+      const resolved = byId.get(String(entry.id));
+      if (!resolved) continue;
+      if (!entry.title && resolved.title) entry.title = resolved.title;
+      if (!entry.duration && resolved.duration) entry.duration = Math.round(resolved.duration / 1000);
+      if (!entry.uploader && resolved.user?.username) entry.uploader = resolved.user.username;
+      if (!entry.webpage_url && resolved.permalink_url) entry.webpage_url = resolved.permalink_url;
+      if (!entry.thumbnail && resolved.artwork_url) {
+        entry.thumbnail = String(resolved.artwork_url).replace('-large.', '-t500x500.');
+      }
+    }
+  }
+
   private _formatYtDlpMetadata(data: any, urlInfo: UrlInfo): ProviderMetadata {
+    const isSoundCloud = Boolean(
+      urlInfo.domain?.includes('soundcloud.com') ||
+      String(data.extractor || data.extractor_key || '').toLowerCase().includes('soundcloud')
+    );
+
     if (data._type === 'playlist') {
-      const entries = (data.entries || []).map((item: any, idx: number) => {
-        const videoId = item.id || item.url?.match(/[?&]v=([^&]+)/)?.[1];
-        const videoUrl = videoId
-          ? `https://www.youtube.com/watch?v=${videoId}`
-          : (item.url || null);
+      const entries = (data.entries || [])
+        .filter((item: any) => Boolean(item))
+        .map((item: any, idx: number) => {
+          const itemUrl = item.webpage_url || item.url || null;
+          const isHttpUrl = typeof itemUrl === 'string' && /^https?:\/\//i.test(itemUrl);
+          const videoId = isSoundCloud ? null : (item.id || item.url?.match(/[?&]v=([^&]+)/)?.[1]);
+          const videoUrl = isSoundCloud
+            ? (isHttpUrl ? itemUrl : urlInfo.normalizedUrl)
+            : (videoId ? `https://www.youtube.com/watch?v=${videoId}` : itemUrl);
 
-        const thumbnail = item.thumbnails?.[item.thumbnails.length - 1]?.url
-          || item.thumbnail
-          || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null);//i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null);
+          const thumbnail = item.thumbnails?.[item.thumbnails.length - 1]?.url
+            || item.thumbnail
+            || (!isSoundCloud && videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null);
 
-        return {
-          id: item.id || `track-${idx}`,
-          title: item.title || 'Untitled Track',
-          artist: item.artist || item.uploader || item.channel || null,
-          composer: item.composer || item.creator || null,
-          channel: item.uploader || item.channel || null,
-          durationSec: item.duration || 0,
-          thumbnail,
-          url: videoUrl,
-          isPrivate: isPrivateYouTubeVideo({
-            title: item.title,
-            availability: item.availability
-          })
-        };
-      });
+          const slugFallback = isSoundCloud && typeof itemUrl === 'string' && itemUrl.includes('soundcloud.com/') && !itemUrl.includes('api-v2.soundcloud.com')
+            ? decodeURIComponent(itemUrl.split('/').filter(Boolean).pop() || '').replace(/[-_]+/g, ' ').trim()
+            : '';
+          const rawTitle = item.title || (isSoundCloud ? (slugFallback || `SoundCloud Track #${item.id || idx + 1}`) : 'Untitled Track');
+          return {
+            id: item.id || `track-${idx}`,
+            title: rawTitle,
+            artist: item.artist || item.uploader || item.channel || null,
+            composer: item.composer || item.creator || null,
+            channel: item.uploader || item.channel || null,
+            durationSec: item.duration || 0,
+            thumbnail,
+            url: videoUrl,
+            isPrivate: isPrivateYouTubeVideo({
+              title: rawTitle,
+              availability: item.availability
+            }),
+            isUnavailable: isUnavailableYouTubeTrack({
+              title: rawTitle,
+              availability: item.availability,
+              url: videoUrl
+            })
+          };
+        });
 
       const playlistThumb = data.thumbnails?.[data.thumbnails.length - 1]?.url
         || entries[0]?.thumbnail
@@ -304,12 +424,14 @@ export class YouTubeProviderAdapter extends BaseProviderAdapter {
 
     const videoId = data.id || urlInfo.videoId;
     const thumbnail = data.thumbnails?.[data.thumbnails.length - 1]?.url
-      || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null);
+      || data.thumbnail
+      || (!isSoundCloud && videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null);
+    const trackUrl = data.webpage_url || urlInfo.normalizedUrl || '';
 
     return {
       isDemo: false,
       type: 'track',
-      title: data.title || 'YouTube Track',
+      title: data.title || (isSoundCloud ? 'SoundCloud Track' : 'YouTube Track'),
       artist: data.artist || data.uploader || null,
       composer: data.composer || data.creator || null,
       channel: data.uploader || data.channel || null,
@@ -319,16 +441,21 @@ export class YouTubeProviderAdapter extends BaseProviderAdapter {
       entries: [
         {
           id: videoId || 'track-0',
-          title: data.title || 'YouTube Track',
+          title: data.title || (isSoundCloud ? 'SoundCloud Track' : 'YouTube Track'),
           artist: data.artist || data.uploader || null,
           composer: data.composer || data.creator || null,
           channel: data.uploader || null,
           durationSec: data.duration || 0,
           thumbnail,
-          url: urlInfo.normalizedUrl || '',
+          url: trackUrl,
           isPrivate: isPrivateYouTubeVideo({
             title: data.title,
             availability: data.availability
+          }),
+          isUnavailable: isUnavailableYouTubeTrack({
+            title: data.title,
+            availability: data.availability,
+            url: trackUrl
           })
         }
       ]

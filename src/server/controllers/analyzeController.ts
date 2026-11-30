@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { validateUrl } from '../validators/urlValidator.js';
-import { YouTubeProviderAdapter } from '../providers/youtubeProvider.js';
+import { YouTubeProviderAdapter, isUnavailableYouTubeTrack } from '../providers/youtubeProvider.js';
 
 const youtubeProvider = new YouTubeProviderAdapter();
 
@@ -28,7 +28,8 @@ export async function analyzeUrlHandler(req: Request, res: Response, next: NextF
     const rawEntries = metadata.entries || [];
     const uniqueEntries = rawEntries.filter((entry) => {
       if (!entry.id || seenIds.has(entry.id)) return false;
-      if (entry.isPrivate) return false;
+      if (entry.isPrivate || entry.isUnavailable) return false;
+      if (isUnavailableYouTubeTrack({ title: entry.title, url: entry.url })) return false;
       if (entry.durationSec && entry.durationSec > 420) return false;
       seenIds.add(entry.id);
       return true;
@@ -37,10 +38,13 @@ export async function analyzeUrlHandler(req: Request, res: Response, next: NextF
     if (rawEntries.length > 0 && uniqueEntries.length === 0) {
       const allPrivate = rawEntries.every((entry) => entry.isPrivate);
       const hasPrivate = rawEntries.some((entry) => entry.isPrivate);
+      const hasUnavailable = rawEntries.some(
+        (entry) => entry.isUnavailable || isUnavailableYouTubeTrack({ title: entry.title, url: entry.url })
+      );
       const errorMsg = allPrivate
         ? 'Tidak ada lagu yang ditampilkan karena video bersifat private.'
-        : hasPrivate
-          ? 'Tidak ada lagu yang ditampilkan karena semua lagu bersifat private atau berdurasi lebih dari 7 menit (batas maksimum Roblox).'
+        : hasPrivate || hasUnavailable
+          ? 'Tidak ada lagu yang ditampilkan karena semua lagu tidak tersedia/rusak, bersifat private, atau berdurasi lebih dari 7 menit (batas maksimum Roblox).'
           : 'Tidak ada lagu yang ditampilkan karena semua lagu berdurasi lebih dari 7 menit (batas maksimum Roblox).';
 
       return res.status(400).json({

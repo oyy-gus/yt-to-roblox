@@ -1,16 +1,16 @@
-# Maxistrong — YouTube to Roblox Audio Uploader
+# Maxistrong — YouTube, YouTube Music & SoundCloud to Roblox Audio Uploader
 
-Aplikasi proyek tunggal (Unified Next.js + Express) untuk mengonversi lagu tunggal, playlist, maupun YouTube Mix dan mengunggahnya langsung ke **Roblox Open Cloud** beserta manajemen permission, auto-archive, dan ekspor JSON.
+Aplikasi untuk mengonversi lagu tunggal, playlist, maupun Mix dari **YouTube**, **YouTube Music**, dan **SoundCloud**, lalu mengunggahnya langsung ke **Roblox Open Cloud** beserta manajemen permission, scan & archive asset moderated, serta ekspor daftar audio.
 
 ---
 
 ## Fitur Utama
 
-### 1. Upload Langsung ke Roblox Open Cloud
-- **Filter Durasi Otomatis**: Lagu berdurasi lebih dari 7 menit (`> 420` detik) otomatis disaring dari hasil analisis dan antrean sesuai batas resmi Roblox Open Cloud.
-- **Bitrate Efisien (Default 128 kbps)**: Default output MP3 `128 kbps` (opsional `192`, `256`, `320` kbps atau format asli) yang ringan dan cepat dimuat di server Roblox besar.
+### 1. Multi-Platform & Filter Otomatis
+- **YouTube, YouTube Music & SoundCloud**: Mendukung link lagu tunggal, playlist (`/sets/` di SoundCloud), YouTube Mix, maupun short link `on.soundcloud.com`.
+- **Filter Lagu Rusak & Durasi**: Otomatis menyaring lagu private, terhapus, tidak tersedia (`Untitled Track`, `[Deleted video]`, `[Unavailable video]`), serta lagu berdurasi lebih dari **7 menit (`> 420` detik)** sesuai batas resmi Roblox Open Cloud.
+- **Bitrate Maksimal (Default `320 kbps`)**: Default output MP3 `320 kbps` (opsional `256`, `192`, `128` kbps atau format asli).
 - **Autentikasi Lengkap**: Mendukung **Roblox OAuth 2.0** maupun **Open Cloud API Key** untuk akun **User** dan **Group**.
-- **Metadata Otomatis & Tanpa Description**: Tag ID3 (`artist`, `album`, `composer`) otomatis diset oleh sistem, `year` otomatis mendeteksi tahun berjalan, `genre` dikosongkan, dan upload ke Roblox tidak mengisi `description`.
 
 ### 2. Bypass PlaybackSpeed Roblox
 Tersedia opsi kecepatan audio untuk menyinkronkan pemutaran di Roblox Studio:
@@ -18,37 +18,31 @@ Tersedia opsi kecepatan audio untuk menyinkronkan pemutaran di Roblox Studio:
 - **Bypass 25% (`1.25x`)**: Set `PlaybackSpeed = 0.8` di Roblox Studio
 - **Bypass 50% (`1.50x`)**: Set `PlaybackSpeed = 0.667` di Roblox Studio
 
-### 3. Auto-Permission, Auto-Archive & Scan Audio (JSON)
-Tersedia dalam satu panel terpadu:
-- **Auto-Permission (Multi ID)**: Mendukung target **Universe ID**, **User ID**, dan **Group ID** (multi-ID dipisah koma/spasi/baris baru) dengan izin `Use` atau `Edit`, baik otomatis setelah upload baru maupun massal untuk asset lama (**Audio**, **Animation**, **Image/Decal**, **Mesh**, **Model**, **Video**).
-- **Auto-Archive Asset Moderated**: Otomatis mengarsipkan asset yang terkena moderasi (`REJECTED`/`MODERATED`) saat upload baru maupun memindai & mengarsipkan asset moderated lama di akun Roblox.
-- **Scan Audio (JSON)**: Memindai daftar audio aktif di akun/grup Roblox (mengecualikan audio moderated & archived) dan mengekspor hasilnya sebagai JSON `[{ "id": "...", "name": "..." }]`.
-- **Hasil Upload dalam Format JSON**: Daftar lagu yang berhasil di-upload langsung tersedia dalam format JSON (salin atau unduh `.json`).
+### 3. Kelola Asset Roblox
+- **Scan Audio**: Memindai audio aktif di akun/grup Roblox (mengecualikan audio moderated & archived) dengan filter tanggal/bulan dan opsi `speed`, lalu mengekspor dalam format:
+  ```text
+  [
+    {
+      title = "Judul Lagu",
+      sound_id = "123456789012345",
+      speed = 0.667
+    }
+  ]
+  ```
+- **Moderasi & Archive**: **Scan Asset Moderated** untuk melihat daftar asset yang terkena moderasi sebelum diarsipkan, **Auto-Archive Langsung**, **Archive Sesuai Tanggal/Bulan**, serta auto-archive otomatis saat upload baru terkena moderasi.
+- **Permission & Asset**: **Auto-Permission** otomatis setelah upload dan pemberian izin massal untuk **Universe ID**, **User ID**, dan **Group ID**.
 
 ### 4. Pemutar Preview Audio & Real-Time Progress
-- Pemutar audio instan di browser sebelum proses upload.
-- Pembaruan progres antrean secara *real-time* menggunakan Server-Sent Events (SSE) di `/api/jobs/:jobId/events`.
-- Proteksi URL & SSRF untuk memblokir alamat internal/privat.
+- Pemutar preview langsung di browser untuk **YouTube** dan **SoundCloud** sebelum proses upload.
+- Pembaruan progres antrean secara *real-time*.
 
 ---
 
-## Spesifikasi Teknis
-
-| Komponen | Teknologi |
-| :--- | :--- |
-| **Runtime & Server** | Node.js, TypeScript (`tsx`), Express.js |
-| **Frontend** | Next.js 16 (App Router, Static Export ke `out/`), React 19, Tailwind CSS, Lucide Icons |
-| **Media Processing** | FFmpeg (`ffmpeg-static`), `yt-dlp`, `node-id3` |
-| **Cloud Integration** | Roblox Open Cloud Assets API v1 & Asset Permissions API v1 |
-| **Testing** | Node.js Test Runner (`tsx --test`) |
-
----
-
-## Menjalankan Secara Lokal
+## Cara Penggunaan
 
 ### 1. Prasyarat
 - Node.js 20+
-- Python 3 + `yt-dlp` (`pip install -U yt-dlp`)
+- Python 3 + `yt-dlp` (`python -m pip install -U yt-dlp`)
 
 ### 2. Instalasi & Build
 ```bash
@@ -78,8 +72,11 @@ ROBLOX_REDIRECT_URI=http://localhost:5000/api/roblox/oauth/callback
 
 *(Opsional)* Letakkan berkas `cookies.txt` YouTube di folder root proyek jika diperlukan untuk autentikasi stream YouTube.
 
-### 4. Jalankan Server Tunggal
+### 4. Jalankan Aplikasi
 ```bash
 npm start
 ```
-Aplikasi (frontend + API backend) berjalan dalam satu server di **`http://localhost:5000`**.
+Buka **`http://localhost:5000`** di browser, lalu:
+1. Hubungkan akun melalui **Koneksi Roblox Open Cloud** (OAuth atau API Key + User/Group ID).
+2. Di tab **Upload & Download Lagu**, tempel link YouTube / YouTube Music / SoundCloud, pilih bitrate & PlaybackSpeed, klik **Analisis Link**, pilih lagu, lalu klik **Upload ke Roblox**.
+3. Di tab **Kelola Asset Roblox**, gunakan **Scan Audio**, **Moderasi & Archive**, atau **Permission & Asset** sesuai kebutuhan.

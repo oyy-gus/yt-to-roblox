@@ -8,8 +8,9 @@ import TrackSelectionList from '../components/TrackSelectionList';
 import JobProgressCard from '../components/JobProgressCard';
 import AudioPreviewPlayer from '../components/AudioPreviewPlayer';
 import RobloxPermissionManager from '../components/RobloxPermissionManager';
+import RobloxAuthBar from '../components/RobloxAuthBar';
 import Footer from '../components/Footer';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, CloudUpload, Sliders } from 'lucide-react';
 import type { AudioSettings, AnalysisData, JobProgressData, TrackItem, TrackOverride, TargetAction, RobloxConfig } from '../types/index.js';
 import { getNormalizedApiUrl } from '../utils/api';
 
@@ -21,7 +22,7 @@ async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Re
 export default function Home() {
   const [settings, setSettings] = useState<AudioSettings>({
     format: 'mp3',
-    quality: '128',
+    quality: '320',
     cleanerMode: 'Advanced',
     pitch: 0
   });
@@ -33,6 +34,7 @@ export default function Home() {
 
   const [isStartingJob, setIsStartingJob] = useState(false);
   const [activeJob, setActiveJob] = useState<JobProgressData | null>(null);
+  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'upload' | 'manage'>('upload');
   const [customMetadata, setCustomMetadata] = useState<Record<string, TrackOverride>>({});
   const [previewTrack, setPreviewTrack] = useState<TrackItem | null>(null);
   const analysisSectionRef = useRef<HTMLDivElement | null>(null);
@@ -298,73 +300,125 @@ export default function Home() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0c0d12] text-white font-sans antialiased selection:bg-[#1ed760] selection:text-black relative">
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[700px] h-[350px] bg-gradient-to-b from-[#1ed760]/10 via-[#10b981]/5 to-transparent blur-3xl pointer-events-none -z-10" />
-
+    <div className={`min-h-screen flex flex-col text-white font-sans antialiased selection:bg-[#1ed760] selection:text-black relative ${previewTrack ? 'pb-36 sm:pb-24' : ''}`}>
       <Navbar />
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 space-y-7">
-        <div className="text-center space-y-3 pt-4 pb-2">
-          <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-8 space-y-5">
+        <div className="text-center space-y-2 pt-1 sm:pt-2">
+          <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight bg-gradient-to-b from-white via-white to-neutral-400 bg-clip-text text-transparent leading-tight">
             Upload Audio YouTube ke Roblox
           </h1>
-
-          <p className="text-sm sm:text-base text-neutral-400 max-w-2xl mx-auto leading-relaxed">
-            Atur nada & pitch sinkronisasi Roblox, dengarkan pratinjau audio, dan upload langsung ke Roblox Open Cloud dengan judul asli.
+          <p className="text-xs sm:text-sm text-neutral-400 max-w-2xl mx-auto leading-relaxed">
+            Konversi lagu YouTube / YouTube Music / SoundCloud (320 kbps default), atur PlaybackSpeed, upload ke Roblox Open Cloud, dan kelola asset dalam satu tempat.
           </p>
         </div>
 
-        <UrlInputPanel
-          onAnalyze={handleAnalyzeUrl}
-          isLoading={isAnalyzing}
-          settings={settings}
-          setSettings={setSettings}
-          robloxConfig={robloxConfig}
-          setRobloxConfig={setRobloxConfig}
-        />
+        <RobloxAuthBar robloxConfig={robloxConfig} setRobloxConfig={setRobloxConfig} />
 
-        <RobloxPermissionManager robloxConfig={robloxConfig} setRobloxConfig={setRobloxConfig} />
+        <div className="grid grid-cols-2 gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-white/[0.03] border border-white/[0.08] backdrop-blur-xl">
+          <button
+            type="button"
+            onClick={() => setActiveWorkspaceTab('upload')}
+            className={`py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+              activeWorkspaceTab === 'upload'
+                ? 'bg-gradient-to-r from-[#1ed760] to-[#16b850] text-black shadow-lg shadow-[#1ed760]/25'
+                : 'text-neutral-300 hover:text-white hover:bg-white/[0.05]'
+            }`}
+          >
+            <CloudUpload className="w-4 h-4 shrink-0" />
+            <span className="truncate">Upload &amp; Download</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveWorkspaceTab('manage')}
+            className={`py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+              activeWorkspaceTab === 'manage'
+                ? 'bg-gradient-to-r from-[#f59e0b] to-[#d97706] text-black shadow-lg shadow-[#f59e0b]/25'
+                : 'text-neutral-300 hover:text-white hover:bg-white/[0.05]'
+            }`}
+          >
+            <Sliders className="w-4 h-4 shrink-0" />
+            <span className="truncate">Kelola Asset Roblox</span>
+          </button>
+        </div>
 
-        {errorMsg && (
-          <div className="w-full rounded-2xl p-4 border border-rose-500/30 bg-rose-500/10 text-rose-200 flex items-center gap-3 text-sm">
-            <AlertCircle className="w-5 h-5 shrink-0 text-rose-400" />
-            <span>{errorMsg}</span>
-          </div>
-        )}
+        {activeWorkspaceTab === 'upload' ? (
+          <div className="space-y-6">
+            <div className="grid grid-cols-3 gap-2 text-[11px] font-semibold">
+              <div className={`px-3 py-2 rounded-xl border text-center ${
+                !analysisResult && !activeJob
+                  ? 'bg-[#1ed760]/15 border-[#1ed760]/40 text-[#1ed760]'
+                  : 'bg-white/[0.03] border-white/[0.08] text-neutral-400'
+              }`}>
+                1. Tempel Link &amp; Atur
+              </div>
+              <div className={`px-3 py-2 rounded-xl border text-center ${
+                analysisResult && !activeJob
+                  ? 'bg-[#1ed760]/15 border-[#1ed760]/40 text-[#1ed760]'
+                  : 'bg-white/[0.03] border-white/[0.08] text-neutral-400'
+              }`}>
+                2. Pilih &amp; Edit Lagu
+              </div>
+              <div className={`px-3 py-2 rounded-xl border text-center ${
+                activeJob
+                  ? 'bg-[#1ed760]/15 border-[#1ed760]/40 text-[#1ed760]'
+                  : 'bg-white/[0.03] border-white/[0.08] text-neutral-400'
+              }`}>
+                3. Proses &amp; Hasil
+              </div>
+            </div>
 
-        {analysisResult && (
-          <div ref={analysisSectionRef} className="space-y-7 scroll-mt-6">
-            <PreviewCard metadata={analysisResult} />
+            <UrlInputPanel
+              onAnalyze={handleAnalyzeUrl}
+              isLoading={isAnalyzing}
+              settings={settings}
+              setSettings={setSettings}
+            />
 
-            {analysisResult.tracks && (
-              <TrackSelectionList
-                tracks={analysisResult.tracks}
-                selectedIds={selectedTrackIds}
-                onToggleSelect={handleToggleSelectTrack}
-                onSelectAll={handleSelectAll}
-                onDeselectAll={handleDeselectAll}
-                onStartJob={handleStartJob}
-                isStartingJob={isStartingJob}
-                customMetadata={customMetadata}
-                onUpdateMetadata={handleUpdateTrackMetadata}
-                onResetMetadata={handleResetTrackMetadata}
-                onBatchApplyMetadata={handleBatchApplyMetadata}
-                onResetAllMetadata={handleResetAllMetadata}
-                playlistTitle={analysisResult.title || ''}
-                settings={settings}
-                targetAction={targetAction}
-                onPlayPreview={(track) => setPreviewTrack(prev => (prev?.id === track.id ? null : track))}
-                currentPreviewId={previewTrack?.id}
+            {errorMsg && (
+              <div className="w-full rounded-2xl p-4 border border-rose-500/30 bg-rose-500/10 text-rose-200 flex items-center gap-3 text-sm">
+                <AlertCircle className="w-5 h-5 shrink-0 text-rose-400" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            {analysisResult && (
+              <div ref={analysisSectionRef} className="space-y-6 scroll-mt-6">
+                <PreviewCard metadata={analysisResult} />
+
+                {analysisResult.tracks && (
+                  <TrackSelectionList
+                    tracks={analysisResult.tracks}
+                    selectedIds={selectedTrackIds}
+                    onToggleSelect={handleToggleSelectTrack}
+                    onSelectAll={handleSelectAll}
+                    onDeselectAll={handleDeselectAll}
+                    onStartJob={handleStartJob}
+                    isStartingJob={isStartingJob}
+                    customMetadata={customMetadata}
+                    onUpdateMetadata={handleUpdateTrackMetadata}
+                    onResetMetadata={handleResetTrackMetadata}
+                    onBatchApplyMetadata={handleBatchApplyMetadata}
+                    onResetAllMetadata={handleResetAllMetadata}
+                    playlistTitle={analysisResult.title || ''}
+                    settings={settings}
+                    targetAction={targetAction}
+                    onPlayPreview={(track) => setPreviewTrack(prev => (prev?.id === track.id ? null : track))}
+                    currentPreviewId={previewTrack?.id}
+                  />
+                )}
+              </div>
+            )}
+
+            {activeJob && (
+              <JobProgressCard
+                job={activeJob}
+                onCancelJob={handleCancelJob}
               />
             )}
           </div>
-        )}
-
-        {activeJob && (
-          <JobProgressCard
-            job={activeJob}
-            onCancelJob={handleCancelJob}
-          />
+        ) : (
+          <RobloxPermissionManager robloxConfig={robloxConfig} setRobloxConfig={setRobloxConfig} />
         )}
       </main>
 

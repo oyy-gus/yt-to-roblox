@@ -15,7 +15,7 @@ export async function createJobHandler(req: Request, res: Response, next: NextFu
     const { 
       url, 
       format = 'mp3', 
-      quality = '128', 
+      quality = '320', 
       cleanerMode = 'Advanced', 
       pitch = 0, 
       selectedTrackIds, 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import crypto from 'crypto';
-import { archiveAssetsByDate, archiveModeratedAssets, grantAssetPermissions, listCreatorAssets, scanCreatorAudioAssets, validateRobloxCredentials } from '../services/robloxService.js';
+import { archiveAssetsByDate, archiveModeratedAssets, grantAssetPermissions, listCreatorAssets, scanCreatorAudioAssets, scanModeratedAssets, validateRobloxCredentials } from '../services/robloxService.js';
 
 const router = Router();
 
@@ -295,6 +295,36 @@ router.post('/assets/archive', async (req, res) => {
     return res.status(400).json({
       success: false,
       error: err.message || 'Gagal mengarsipkan asset Roblox.'
+    });
+  }
+});
+
+router.post('/assets/scan-moderated', async (req, res) => {
+  try {
+    const {
+      apiKey,
+      accessToken,
+      creatorId,
+      creatorType = 'user',
+      assetType = 'All'
+    } = req.body;
+
+    const data = await scanModeratedAssets({
+      apiKey,
+      accessToken,
+      creatorId,
+      creatorType,
+      assetType
+    });
+
+    return res.json({
+      success: true,
+      data
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err.message || 'Gagal memindai asset yang terkena moderasi.'
     });
   }
 });

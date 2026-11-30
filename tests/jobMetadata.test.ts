@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert';
 import { JobQueue } from '../src/server/queue/inMemoryQueue.js';
-import { isPrivateYouTubeVideo } from '../src/server/providers/youtubeProvider.js';
+import { isPrivateYouTubeVideo, isUnavailableYouTubeTrack } from '../src/server/providers/youtubeProvider.js';
 
 describe('JobQueue Custom Metadata Support', () => {
   const dummyMetadata = {
@@ -195,5 +195,15 @@ describe('JobQueue Custom Metadata Support', () => {
     assert.strictEqual(isPrivateYouTubeVideo({ title: 'My Song', privacyStatus: 'private' }), true);
     assert.strictEqual(isPrivateYouTubeVideo({ title: 'My Song', availability: 'public' }), false);
     assert.strictEqual(isPrivateYouTubeVideo({ title: 'My Song', availability: 'unlisted' }), false);
+  });
+
+  test('isUnavailableYouTubeTrack filters Untitled Track, deleted, unavailable, and missing URL tracks', () => {
+    assert.strictEqual(isUnavailableYouTubeTrack({ title: 'Untitled Track', url: 'https://youtube.com/watch?v=1' }), true);
+    assert.strictEqual(isUnavailableYouTubeTrack({ title: 'Untitled', url: 'https://youtube.com/watch?v=1' }), true);
+    assert.strictEqual(isUnavailableYouTubeTrack({ title: '[Deleted video]', url: 'https://youtube.com/watch?v=1' }), true);
+    assert.strictEqual(isUnavailableYouTubeTrack({ title: '[Unavailable video]', url: 'https://youtube.com/watch?v=1' }), true);
+    assert.strictEqual(isUnavailableYouTubeTrack({ title: 'Valid Song', availability: 'unavailable', url: 'https://youtube.com/watch?v=1' }), true);
+    assert.strictEqual(isUnavailableYouTubeTrack({ title: 'Valid Song', url: '' }), true);
+    assert.strictEqual(isUnavailableYouTubeTrack({ title: 'Valid Song', url: 'https://youtube.com/watch?v=1' }), false);
   });
 });

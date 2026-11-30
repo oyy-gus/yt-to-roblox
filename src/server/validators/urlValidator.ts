@@ -5,7 +5,11 @@ const ALLOWED_DOMAINS = [
   'www.youtube.com',
   'm.youtube.com',
   'music.youtube.com',
-  'youtu.be'
+  'youtu.be',
+  'soundcloud.com',
+  'www.soundcloud.com',
+  'm.soundcloud.com',
+  'on.soundcloud.com'
 ];
 
 const BLOCKED_HOSTNAMES = [
@@ -72,8 +76,21 @@ export function validateUrl(rawUrl: string | null | undefined): ValidatedUrl {
   if (!isAllowedDomain) {
     return {
       isValid: false,
-      reason: `Domain '${hostname}' is not supported. Supported domains: YouTube, YouTube Music, youtu.be`,
+      reason: `Domain '${hostname}' is not supported. Supported domains: YouTube, YouTube Music, youtu.be, SoundCloud`,
       type: 'unsupported'
+    };
+  }
+
+  const isSoundCloud = hostname === 'soundcloud.com' || hostname.endsWith('.soundcloud.com');
+  if (isSoundCloud) {
+    const isSet = parsedUrl.pathname.includes('/sets/');
+    return {
+      isValid: true,
+      normalizedUrl: parsedUrl.href,
+      domain: hostname,
+      type: isSet ? 'playlist' : 'track',
+      videoId: null,
+      playlistId: null
     };
   }
 

@@ -30,4 +30,17 @@ test('URL Validator and SSRF Protection Tests', async (t) => {
     const res2 = validateUrl('http://169.254.169.254/latest/meta-data/');
     assert.equal(res2.isValid, false);
   });
+
+  await t.test('Validates SoundCloud Track, Playlist (sets), and Short URLs', () => {
+    const track = validateUrl('https://soundcloud.com/artist-name/track-name');
+    assert.equal(track.isValid, true);
+    assert.equal(track.type, 'track');
+
+    const playlist = validateUrl('https://soundcloud.com/artist-name/sets/my-playlist');
+    assert.equal(playlist.isValid, true);
+    assert.equal(playlist.type, 'playlist');
+
+    const shortUrl = validateUrl('https://on.soundcloud.com/abc123');
+    assert.equal(shortUrl.isValid, true);
+  });
 });

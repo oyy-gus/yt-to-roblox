@@ -549,35 +549,23 @@ export async function archiveAsset({
   }
 }
 
-export async function archiveModeratedAssets({
+export async function scanModeratedAssets({
   apiKey,
   accessToken,
   creatorId,
   creatorType = 'user',
-  assetIds,
   assetType = 'All'
 }: {
   apiKey?: string;
   accessToken?: string;
   creatorId?: string;
   creatorType?: 'user' | 'group';
-  assetIds?: string | string[];
   assetType?: string;
-}): Promise<{ results: ArchiveAssetResult[]; scannedCount: number; moderatedCount: number }> {
-  const explicitIds = parseNumericIds(assetIds);
-
-  if (explicitIds.length > 0) {
-    const results: ArchiveAssetResult[] = [];
-    for (const id of explicitIds) {
-      results.push(await archiveAsset({ apiKey, accessToken, assetId: id }));
-    }
-    return {
-      results,
-      scannedCount: explicitIds.length,
-      moderatedCount: explicitIds.length
-    };
+}): Promise<{ moderatedAssets: CreatorAssetItem[]; scannedCount: number; moderatedCount: number }> {
+  const authHeaders = buildRobloxAuthHeaders({ apiKey, accessToken });
+  if (Object.keys(authHeaders).length === 0) {
+    throw new Error('Token OAuth atau Roblox API Key tidak boleh kosong.');
   }
-
   if (!creatorId || !creatorId.trim()) {
     throw new Error('Creator ID wajib diisi untuk memindai asset yang terkena moderasi.');
   }
@@ -601,18 +589,116 @@ export async function archiveModeratedAssets({
     pages++;
   } while (pageToken && pages < 10);
 
-  const moderatedAssets = allAssets.filter(
+  const enrichedAssets: CreatorAssetItem[] = [];
+  const batchSize = 10;
+
+  for (let i = 0; i < allAssets.length; i += batchSize) {
+    const batch = allAssets.slice(i, i + batchSize);
+    const resolved = await Promise.all(
+      batch.map(async (asset) => {
+        let modState = asset.moderationState;
+        let state = asset.state || 'Active';
+        let displayName = asset.displayName;
+
+        try {
+          let res = await fetch(`${ROBLOX_ASSETS_API}/${asset.assetId}`, {
+            method: 'GET',
+            headers: authHeaders
+          });
+          if (res.status === 429) {
+            await new Promise(r => setTimeout(r, 1000));
+            res = await fetch(`${ROBLOX_ASSETS_API}/${asset.assetId}`, {
+              method: 'GET',
+              headers: authHeaders
+            });
+          }
+          if (res.ok) {
+            const detail = await res.json().catch(() => null) as any;
+            if (detail) {
+              modState = String(detail.moderationResult?.moderationState || modState);
+              state = String(detail.state || state);
+              if (detail.displayName) displayName = String(detail.displayName);
+            }
+          }
+        } catch {
+        }
+
+        return {
+          ...asset,
+          displayName,
+          moderationState: modState,
+          state
+        };
+      })
+    );
+    enrichedAssets.push(...resolved);
+  }
+
+  const moderatedAssets = enrichedAssets.filter(
     a => isAssetModerated(a.moderationState) && String(a.state || '').toLowerCase() !== 'archived'
   );
 
+  return {
+    moderatedAssets,
+    scannedCount: allAssets.length,
+    moderatedCount: moderatedAssets.length
+  };
+}
+
+export async function archiveModeratedAssets({
+  apiKey,
+  accessToken,
+  creatorId,
+  creatorType = 'user',
+  assetIds,
+  assetType = 'All'
+}: {
+  apiKey?: string;
+  accessToken?: string;
+  creatorId?: string;
+  creatorType?: 'user' | 'group';
+  assetIds?: string | string[];
+  assetType?: string;
+}): Promise<{ results: ArchiveAssetResult[]; scannedCount: number; moderatedCount: number }> {
+  const explicitIds = parseNumericIds(assetIds);
+  const batchSize = 5;
+
+  if (explicitIds.length > 0) {
+    const results: ArchiveAssetResult[] = [];
+    for (let i = 0; i < explicitIds.length; i += batchSize) {
+      const batch = explicitIds.slice(i, i + batchSize);
+      const batchRes = await Promise.all(
+        batch.map(id => archiveAsset({ apiKey, accessToken, assetId: id }))
+      );
+      results.push(...batchRes);
+    }
+    return {
+      results,
+      scannedCount: explicitIds.length,
+      moderatedCount: explicitIds.length
+    };
+  }
+
+  const { moderatedAssets, scannedCount } = await scanModeratedAssets({
+    apiKey,
+    accessToken,
+    creatorId,
+    creatorType,
+    assetType
+  });
+
   const results: ArchiveAssetResult[] = [];
-  for (const asset of moderatedAssets) {
-    results.push(await archiveAsset({ apiKey, accessToken, assetId: asset.assetId }));
+  for (let i = 0; i < moderatedAssets.length; i += batchSize) {
+    const batch = moderatedAssets.slice(i, i + batchSize);
+    const batchRes = await Promise.all(
+      batch.map(asset => archiveAsset({ apiKey, accessToken, assetId: asset.assetId }))
+    );
+    results.push(...batchRes);
   }
 
   return {
     results,
-    scannedCount: allAssets.length,
+    scannedCount,
     moderatedCount: moderatedAssets.length
   };
 }

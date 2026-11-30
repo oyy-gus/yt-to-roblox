@@ -83,7 +83,7 @@ export default function TrackSelectionList({
   onBatchApplyMetadata,
   onResetAllMetadata,
   playlistTitle = '',
-  settings = { format: 'mp3', quality: '128', cleanerMode: 'Advanced', pitch: 0 },
+  settings = { format: 'mp3', quality: '320', cleanerMode: 'Advanced', pitch: 0 },
   targetAction = 'roblox',
   onPlayPreview,
   currentPreviewId
@@ -179,42 +179,44 @@ export default function TrackSelectionList({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
-          <button
-            type="button"
-            id="btn-toggle-metadata-editor"
-            onClick={() => setShowMetadataEditor(!showMetadataEditor)}
-            className={`btn-glass px-3.5 py-1.5 text-xs flex items-center gap-1.5 font-medium ${
-              showMetadataEditor || customCount > 0
-                ? 'bg-[#1ed760]/15 text-emerald-300 border-[#1ed760]/40'
-                : ''
-            }`}
-          >
-            <Tag className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Edit Tag Batch</span>
-            {customCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-[#1ed760]/30 text-emerald-300 text-[10px] font-bold">
-                {customCount}
-              </span>
-            )}
-          </button>
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              id="btn-toggle-metadata-editor"
+              onClick={() => setShowMetadataEditor(!showMetadataEditor)}
+              className={`btn-glass px-3.5 py-2 text-xs flex items-center gap-1.5 font-medium cursor-pointer ${
+                showMetadataEditor || customCount > 0
+                  ? 'bg-[#1ed760]/15 text-emerald-300 border-[#1ed760]/40'
+                  : ''
+              }`}
+            >
+              <Tag className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Edit Tag Batch</span>
+              {customCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[#1ed760]/30 text-emerald-300 text-[10px] font-bold">
+                  {customCount}
+                </span>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={allSelected ? onDeselectAll : onSelectAll}
-            className="btn-glass px-3.5 py-1.5 text-xs text-neutral-300"
-          >
-            {allSelected ? 'Batal Pilih' : 'Pilih Semua'}
-          </button>
+            <button
+              type="button"
+              onClick={allSelected ? onDeselectAll : onSelectAll}
+              className="btn-glass px-3.5 py-2 text-xs text-neutral-300 cursor-pointer"
+            >
+              {allSelected ? 'Batal Pilih' : 'Pilih Semua'}
+            </button>
+          </div>
 
           <button
             type="button"
             id="btn-process-selected"
             disabled={eligibleSelectedCount === 0 || isStartingJob}
             onClick={onStartJob}
-            className={`px-5 py-2 rounded-full text-xs font-bold flex items-center gap-2 transition disabled:opacity-50 cursor-pointer ${
+            className={`w-full sm:w-auto px-5 py-2.5 sm:py-2 rounded-full text-xs font-bold flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer ${
               targetAction === 'roblox'
-                ? 'bg-[#f59e0b] hover:bg-[#d97706] text-black shadow-lg shadow-[#f59e0b]/25'
+                ? 'bg-gradient-to-r from-[#f59e0b] to-[#d97706] hover:brightness-110 text-black shadow-lg shadow-[#f59e0b]/25'
                 : 'btn-spotify'
             }`}
           >

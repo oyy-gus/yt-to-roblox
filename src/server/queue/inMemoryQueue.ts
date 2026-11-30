@@ -6,6 +6,7 @@ import { TempStorageManager } from '../storage/tempManager.js';
 import { processAudioTrack, parsePitchSetting } from '../utils/ffmpegHelper.js';
 import { ZipExportService } from '../services/zipService.js';
 import { archiveAsset, grantAssetPermissions, isAssetModerated, parseNumericIds, uploadAudioAsset } from '../services/robloxService.js';
+import { isUnavailableYouTubeTrack } from '../providers/youtubeProvider.js';
 import type { Job, JobData, TrackItem } from '../types/index.js';
 
 export class JobQueue extends EventEmitter {
@@ -41,7 +42,9 @@ export class JobQueue extends EventEmitter {
       : rawEntries;
 
     if (targetAction === 'roblox') {
-      entriesToProcess = entriesToProcess.filter(e => !e.isPrivate && (!e.durationSec || e.durationSec <= 420));
+      entriesToProcess = entriesToProcess.filter(
+        e => !e.isPrivate && !e.isUnavailable && !isUnavailableYouTubeTrack({ title: e.title, url: e.url }) && (!e.durationSec || e.durationSec <= 420)
+      );
     }
 
     const tracks: TrackItem[] = entriesToProcess.map((entry, index) => {

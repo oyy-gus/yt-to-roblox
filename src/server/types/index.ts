@@ -59,6 +59,7 @@ export interface RawEntry {
   audioUrl?: string;
   isDirectAudio?: boolean;
   isPrivate?: boolean;
+  isUnavailable?: boolean;
 }
 
 export interface ProviderMetadata {
