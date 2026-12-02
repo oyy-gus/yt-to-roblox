@@ -10,6 +10,7 @@ import {
   Sliders
 } from 'lucide-react';
 import type { AudioSettings, AudioFormat, AudioQuality } from '../types/index.js';
+import { extractSupportedUrl } from '../utils/urlExtractor';
 
 interface UrlInputPanelProps {
   onAnalyze: (url: string) => void;
@@ -32,16 +33,20 @@ export default function UrlInputPanel({
     if (e) e.preventDefault();
     setInputError(null);
 
-    const trimmed = url.trim();
-    if (!trimmed) {
+    const cleaned = extractSupportedUrl(url);
+    if (!cleaned) {
       setInputError('Silakan tempel atau masukkan URL YouTube terlebih dahulu.');
       inputRef.current?.focus();
       return;
     }
 
-    let finalUrl = trimmed;
+    let finalUrl = cleaned;
     if (!/^https?:\/\//i.test(finalUrl)) {
       finalUrl = `https://${finalUrl}`;
+    }
+
+    if (cleaned !== url) {
+      setUrl(finalUrl);
     }
 
     onAnalyze(finalUrl);
@@ -53,7 +58,7 @@ export default function UrlInputPanel({
       if (navigator.clipboard && navigator.clipboard.readText) {
         const clipText = await navigator.clipboard.readText();
         if (clipText && clipText.trim()) {
-          setUrl(clipText.trim());
+          setUrl(extractSupportedUrl(clipText));
           inputRef.current?.focus();
           return;
         }
@@ -74,7 +79,7 @@ export default function UrlInputPanel({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-neutral-200">
-              1. Tempel Link YouTube / YouTube Music / SoundCloud
+              1. Tempel Link YouTube / YouTube Music / SoundCloud / TikTok
             </label>
 
             <button
@@ -94,7 +99,9 @@ export default function UrlInputPanel({
                 type="text"
                 value={url}
                 onChange={(e) => {
-                  setUrl(e.target.value);
+                  const val = e.target.value;
+                  const cleaned = /\s/.test(val) ? extractSupportedUrl(val) : val;
+                  setUrl(cleaned);
                   if (inputError) setInputError(null);
                 }}
                 onKeyDown={(e) => {
@@ -103,7 +110,7 @@ export default function UrlInputPanel({
                     handleSubmit(e);
                   }
                 }}
-                placeholder="Tempel link lagu, playlist, YouTube Music, atau SoundCloud..."
+                placeholder="Tempel link lagu, playlist, YouTube Music, SoundCloud, atau TikTok..."
                 disabled={isLoading}
                 className="w-full music-input rounded-2xl px-4 sm:px-5 py-3.5 pr-10 text-sm placeholder-neutral-500 font-sans shadow-inner"
               />

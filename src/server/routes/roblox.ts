@@ -1,6 +1,16 @@
 import { Router } from 'express';
 import crypto from 'crypto';
-import { archiveAssetsByDate, archiveModeratedAssets, grantAssetPermissions, listCreatorAssets, scanCreatorAudioAssets, scanModeratedAssets, validateRobloxCredentials } from '../services/robloxService.js';
+import {
+  archiveAssetsByDate,
+  archiveModeratedAssets,
+  grantAssetPermissions,
+  listAssetPermissions,
+  listCreatorAssets,
+  revokeAssetPermissions,
+  scanCreatorAudioAssets,
+  scanModeratedAssets,
+  validateRobloxCredentials
+} from '../services/robloxService.js';
 
 const router = Router();
 
@@ -254,6 +264,66 @@ router.post('/permissions/grant', async (req, res) => {
     return res.status(400).json({
       success: false,
       error: err.message || 'Gagal memberikan permission asset Roblox.'
+    });
+  }
+});
+
+router.post('/permissions/list', async (req, res) => {
+  try {
+    const { apiKey, accessToken, assetId } = req.body;
+    const permissions = await listAssetPermissions({
+      apiKey,
+      accessToken,
+      assetId
+    });
+    return res.json({
+      success: true,
+      data: { permissions }
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err.message || 'Gagal membaca daftar permission asset.'
+    });
+  }
+});
+
+router.post('/permissions/revoke', async (req, res) => {
+  try {
+    const {
+      apiKey,
+      accessToken,
+      assetIds,
+      subjectType = 'Universe',
+      targetIds,
+      action = 'Use'
+    } = req.body;
+
+    const results = await revokeAssetPermissions({
+      apiKey,
+      accessToken,
+      assetIds,
+      subjectType,
+      targetIds,
+      action
+    });
+
+    const successCount = results.filter(r => r.success).length;
+    const failCount = results.length - successCount;
+
+    return res.json({
+      success: successCount > 0,
+      data: {
+        results,
+        totalOperations: results.length,
+        successCount,
+        failCount
+      }
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err.message || 'Gagal mencabut permission asset Roblox.'
     });
   }
 });

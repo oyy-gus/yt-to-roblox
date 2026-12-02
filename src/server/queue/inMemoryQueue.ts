@@ -267,18 +267,20 @@ export class JobQueue extends EventEmitter {
 
   private async _processJob(job: Job): Promise<void> {
     const jobDir = await TempStorageManager.createJobDir(job.id);
+    const trackConcurrency = Math.min(3, Math.max(1, job.tracks.length));
+    let nextIndex = 0;
 
-    for (let i = 0; i < job.tracks.length; i++) {
-      if (job.status === 'cancelled') break;
+    const processOneTrack = async (track: TrackItem): Promise<void> => {
+      if (job.status === 'cancelled') return;
 
-      const track = job.tracks[i];
       if (job.targetAction === 'roblox' && track.durationSec && track.durationSec > 420) {
         track.status = 'failed';
         track.error = 'Dilewati: Durasi lagu melebihi batas 7 menit untuk Roblox';
         track.progressPct = 100;
         job.failedTracks++;
+        job.overallProgressPct = Math.round(((job.completedTracks + job.failedTracks) / job.tracks.length) * 100);
         this.broadcastJobEvent(job, { event: 'track_error', trackId: track.id, error: track.error });
-        continue;
+        return;
       }
       track.status = 'processing';
       track.progressPct = 25;
@@ -343,9 +345,19 @@ export class JobQueue extends EventEmitter {
         job.failedTracks++;
       }
 
-      job.overallProgressPct = Math.round(((i + 1) / job.tracks.length) * 100);
+      job.overallProgressPct = Math.round(((job.completedTracks + job.failedTracks) / job.tracks.length) * 100);
       this.broadcastJobEvent(job, { event: 'track_complete', trackId: track.id });
-    }
+    };
+
+    const workers = Array.from({ length: trackConcurrency }, async () => {
+      while (job.status !== 'cancelled') {
+        const idx = nextIndex++;
+        if (idx >= job.tracks.length) break;
+        await processOneTrack(job.tracks[idx]);
+      }
+    });
+
+    await Promise.all(workers);
 
     if (job.status === 'cancelled') return;
 

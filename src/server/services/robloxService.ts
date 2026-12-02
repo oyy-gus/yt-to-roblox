@@ -11,6 +11,36 @@ const ROBLOX_OPERATIONS_API = 'https://apis.roblox.com/assets/v1';
 const ROBLOX_ASSET_PERMISSIONS_API = 'https://apis.roblox.com/asset-permissions-api/v1/assets/permissions';
 const VALID_SUBJECT_TYPES: PermissionSubjectType[] = ['Universe', 'User', 'Group'];
 
+const CACHE_MAX_SIZE = 2000;
+const DURATION_CACHE_TTL_MS = 10 * 60 * 1000;
+const PLAYABLE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+const audioDurationCache = new Map<string, CacheEntry<number>>();
+const assetPlayableCache = new Map<string, CacheEntry<boolean>>();
+
+function getCachedValue<T>(cache: Map<string, CacheEntry<T>>, key: string): T | undefined {
+  const entry = cache.get(key);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    cache.delete(key);
+    return undefined;
+  }
+  return entry.value;
+}
+
+function setCachedValue<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T, ttlMs: number): void {
+  if (cache.size >= CACHE_MAX_SIZE) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
 function buildRobloxAuthHeaders(auth: { apiKey?: string; accessToken?: string }): Record<string, string> {
   if (auth.accessToken && auth.accessToken.trim()) {
     return { Authorization: `Bearer ${auth.accessToken.trim()}` };
@@ -342,6 +372,156 @@ export async function grantAssetPermissions({
   return results;
 }
 
+export async function listAssetPermissions({
+  apiKey,
+  accessToken,
+  assetId
+}: {
+  apiKey?: string;
+  accessToken?: string;
+  assetId: string;
+}): Promise<Array<{ subjectType: string; subjectId: string; action: string }>> {
+  const authHeaders = buildRobloxAuthHeaders({ apiKey, accessToken });
+  if (Object.keys(authHeaders).length === 0) {
+    throw new Error('Token OAuth atau Roblox API Key tidak boleh kosong.');
+  }
+  const cleanAssetId = (assetId || '').trim();
+  if (!/^\d+$/.test(cleanAssetId)) {
+    throw new Error('Asset ID tidak valid.');
+  }
+
+  const url = `https://apis.roblox.com/asset-permissions-api/v1/assets/${cleanAssetId}/permissions?maxPageSize=50`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: authHeaders
+  });
+  const data = await res.json().catch(() => ({})) as any;
+
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        accessToken
+          ? 'Sesi OAuth tidak valid atau belum memiliki izin asset:read untuk melihat permission.'
+          : 'API Key tidak valid atau belum memiliki izin Assets:Read untuk melihat permission.'
+      );
+    }
+    throw new Error(data?.message || data?.error || `Gagal membaca permission asset (HTTP ${res.status}).`);
+  }
+
+  const rawList: any[] = Array.isArray(data?.results)
+    ? data.results
+    : Array.isArray(data?.permissions)
+      ? data.permissions
+      : Array.isArray(data?.data)
+        ? data.data
+        : [];
+
+  return rawList
+    .map((item) => ({
+      subjectType: String(item?.subjectType || 'Universe'),
+      subjectId: String(item?.subjectId || ''),
+      action: String(item?.action || 'Use')
+    }))
+    .filter((p) => Boolean(p.subjectId));
+}
+
+export async function revokeAssetPermissions({
+  apiKey,
+  accessToken,
+  assetIds,
+  subjectType,
+  targetIds,
+  action = 'Use'
+}: GrantPermissionsParams): Promise<PermissionGrantResult[]> {
+  const authHeaders = buildRobloxAuthHeaders({ apiKey, accessToken });
+  if (Object.keys(authHeaders).length === 0) {
+    throw new Error('Token OAuth atau Roblox API Key tidak boleh kosong.');
+  }
+  if (!VALID_SUBJECT_TYPES.includes(subjectType)) {
+    throw new Error(`Tipe target permission tidak valid: ${subjectType}. Gunakan Universe, User, atau Group.`);
+  }
+
+  const parsedAssets = parseNumericIds(assetIds);
+  const parsedTargets = parseNumericIds(targetIds);
+
+  if (parsedAssets.length === 0) {
+    throw new Error('Minimal satu Asset ID Roblox yang valid wajib diisi.');
+  }
+  if (parsedTargets.length === 0) {
+    throw new Error(`Minimal satu ${subjectType} ID yang valid wajib diisi.`);
+  }
+
+  const results: PermissionGrantResult[] = [];
+  const CHUNK_SIZE = 50;
+
+  for (const targetId of parsedTargets) {
+    for (let i = 0; i < parsedAssets.length; i += CHUNK_SIZE) {
+      const assetChunk = parsedAssets.slice(i, i + CHUNK_SIZE);
+      const payload = {
+        subjectType: String(subjectType),
+        subjectId: String(targetId),
+        action,
+        requests: assetChunk.map(assetId => ({
+          assetId: String(assetId)
+        }))
+      };
+
+      try {
+        const res = await fetch(ROBLOX_ASSET_PERMISSIONS_API, {
+          method: 'DELETE',
+          headers: {
+            ...authHeaders,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await res.json().catch(() => ({})) as any;
+
+        if (!res.ok) {
+          const rawErr = data?.error;
+          const errDetail = typeof rawErr === 'string'
+            ? rawErr
+            : (rawErr?.message || rawErr?.code || '');
+          let errMsg = String(data?.message || errDetail || `HTTP ${res.status}`);
+          if (res.status === 401 || res.status === 403) {
+            errMsg = `Akses ditolak saat mencabut permission ${subjectType} ID ${targetId}.`;
+          }
+          for (const assetId of assetChunk) {
+            results.push({ assetId, targetType: subjectType, targetId, success: false, error: errMsg });
+          }
+          continue;
+        }
+
+        const errorByAsset = new Map<string, string>();
+        if (Array.isArray(data?.errors)) {
+          for (const item of data.errors) {
+            const id = String(item?.assetId || '');
+            const msg = String(item?.error?.message || item?.message || item?.error || 'Gagal mencabut permission');
+            if (id) errorByAsset.set(id, msg);
+          }
+        }
+
+        for (const assetId of assetChunk) {
+          const itemErr = errorByAsset.get(String(assetId));
+          if (itemErr) {
+            results.push({ assetId, targetType: subjectType, targetId, success: false, error: itemErr });
+          } else {
+            results.push({ assetId, targetType: subjectType, targetId, success: true });
+          }
+        }
+      } catch (err: any) {
+        const msg = err?.message || 'Gagal menghubungi Roblox Asset Permissions API.';
+        for (const assetId of assetChunk) {
+          results.push({ assetId, targetType: subjectType, targetId, success: false, error: msg });
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
 export interface CreatorAssetItem {
   assetId: string;
   displayName: string;
@@ -349,6 +529,9 @@ export interface CreatorAssetItem {
   moderationState: string;
   state?: string;
   createTime?: string;
+  updatedTime?: string;
+  revisionId?: string;
+  playable?: boolean | null;
   assetUrl: string;
   durationSec?: number | null;
 }
@@ -382,12 +565,133 @@ export async function listCreatorAssets({
     throw new Error('Creator ID (User ID atau Group ID) harus berupa angka yang valid.');
   }
 
-  if (creatorType === 'group') {
-    throw new Error('Roblox Open Cloud tidak mendukung pengambilan daftar aset Group secara langsung. Gunakan mode "Masukkan Asset ID Manual" untuk aset Group.');
-  }
-
   const normalizedFilter = (assetType || 'All').trim().toLowerCase();
   const limit = Math.min(Math.max(maxPageSize, 1), 100);
+
+  const enrichAssetDetails = async (items: CreatorAssetItem[]): Promise<CreatorAssetItem[]> => {
+    const out: CreatorAssetItem[] = [];
+    const batchSize = 10;
+    for (let i = 0; i < items.length; i += batchSize) {
+      const batch = items.slice(i, i + batchSize);
+      const resolved = await Promise.all(
+        batch.map(async (asset) => {
+          let modState = asset.moderationState;
+          let state = asset.state || 'Active';
+          let displayName = asset.displayName;
+          let revisionId = asset.revisionId;
+          let updatedTime = asset.updatedTime;
+          let playable: boolean | null | undefined = asset.playable;
+
+          try {
+            let res = await fetch(`${ROBLOX_ASSETS_API}/${asset.assetId}`, {
+              method: 'GET',
+              headers: authHeaders
+            });
+            if (res.status === 429) {
+              await new Promise(r => setTimeout(r, 1000));
+              res = await fetch(`${ROBLOX_ASSETS_API}/${asset.assetId}`, {
+                method: 'GET',
+                headers: authHeaders
+              });
+            }
+            if (res.ok) {
+              const detail = await res.json().catch(() => null) as any;
+              if (detail) {
+                modState = String(detail.moderationResult?.moderationState || modState);
+                state = String(detail.state || state);
+                if (detail.displayName) displayName = String(detail.displayName);
+                if (detail.revisionId) revisionId = String(detail.revisionId);
+                if (detail.revisionCreateTime) updatedTime = String(detail.revisionCreateTime);
+              }
+            }
+          } catch {
+          }
+
+          if (asset.assetType.toLowerCase() === 'audio' && isAssetModerated(modState)) {
+            playable = await isRobloxAudioPlayable(asset.assetId, authHeaders);
+          }
+
+          return {
+            ...asset,
+            displayName,
+            moderationState: modState,
+            state,
+            revisionId,
+            updatedTime,
+            playable
+          };
+        })
+      );
+      out.push(...resolved);
+    }
+    return out;
+  };
+
+  if (creatorType === 'group') {
+    const categoryId = normalizedFilter === 'audio' ? '10' : '10';
+    const params = new URLSearchParams({
+      creatorTargetId: cleanId,
+      creatorType: 'Group',
+      limit: String(Math.min(limit, 50))
+    });
+    if (pageToken) {
+      params.set('cursor', pageToken);
+    }
+
+    const tbUrl = `https://apis.roblox.com/toolbox-service/v1/marketplace/${categoryId}?${params.toString()}`;
+    const tbRes = await fetch(tbUrl, {
+      method: 'GET',
+      headers: authHeaders
+    });
+    const tbData = await tbRes.json().catch(() => ({})) as any;
+
+    if (!tbRes.ok) {
+      throw new Error(tbData?.message || tbData?.error || `Gagal mengambil daftar aset Group dari Roblox (HTTP ${tbRes.status}).`);
+    }
+
+    const rawIds: string[] = (Array.isArray(tbData?.data) ? tbData.data : [])
+      .map((item: any) => String(item?.id || ''))
+      .filter((id: string) => /^\d+$/.test(id));
+
+    const detailsMap = new Map<string, any>();
+    if (rawIds.length > 0) {
+      for (let i = 0; i < rawIds.length; i += 50) {
+        const chunk = rawIds.slice(i, i + 50);
+        const detRes = await fetch(`https://apis.roblox.com/toolbox-service/v1/items/details?assetIds=${chunk.join(',')}`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' }
+        }).catch(() => null);
+        if (detRes && detRes.ok) {
+          const detJson = await detRes.json().catch(() => null) as any;
+          for (const entry of Array.isArray(detJson?.data) ? detJson.data : []) {
+            const a = entry?.asset;
+            if (a?.id) detailsMap.set(String(a.id), a);
+          }
+        }
+      }
+    }
+
+    const baseGroupAssets: CreatorAssetItem[] = rawIds.map((assetId) => {
+      const info = detailsMap.get(assetId);
+      return {
+        assetId,
+        displayName: String(info?.name || `Audio ${assetId}`),
+        assetType: 'Audio',
+        moderationState: 'MODERATION_STATE_APPROVED',
+        state: 'Active',
+        createTime: info?.createdUtc ? String(info.createdUtc) : undefined,
+        updatedTime: info?.updatedUtc ? String(info.updatedUtc) : undefined,
+        durationSec: typeof info?.duration === 'number' ? info.duration : null,
+        assetUrl: `https://create.roblox.com/dashboard/creations/marketplace/${assetId}/configure`
+      };
+    });
+
+    const enrichedGroupAssets = await enrichAssetDetails(baseGroupAssets);
+    return {
+      assets: enrichedGroupAssets,
+      nextPageToken: tbData?.nextPageCursor ? String(tbData.nextPageCursor) : undefined
+    };
+  }
 
   if (normalizedFilter === 'audio') {
     const params = new URLSearchParams({
@@ -416,7 +720,7 @@ export async function listCreatorAssets({
         assetId,
         displayName: String(a.assetName || `Audio ${assetId}`),
         assetType: 'Audio',
-        moderationState: 'Approved',
+        moderationState: 'MODERATION_STATE_APPROVED',
         state: 'Active',
         createTime: a.created ? String(a.created) : undefined,
         assetUrl: `https://create.roblox.com/dashboard/creations/marketplace/${assetId}/configure`
@@ -424,10 +728,11 @@ export async function listCreatorAssets({
     });
 
     const toolboxDurations = await fetchBatchToolboxDurations(baseAssets.map(a => a.assetId));
-    const mappedAssets: CreatorAssetItem[] = baseAssets.map(a => ({
+    const withDuration: CreatorAssetItem[] = baseAssets.map(a => ({
       ...a,
       durationSec: toolboxDurations.has(a.assetId) ? toolboxDurations.get(a.assetId)! : null
     }));
+    const mappedAssets = await enrichAssetDetails(withDuration);
 
     return {
       assets: mappedAssets,
@@ -503,6 +808,76 @@ export function isAssetModerated(moderationState?: string | null): boolean {
   if (!moderationState) return false;
   const normalized = String(moderationState).toUpperCase();
   return normalized.includes('REJECTED') || normalized.includes('MODERATED');
+}
+
+export async function isRobloxAudioPlayable(
+  assetId: string,
+  authHeaders: Record<string, string>
+): Promise<boolean> {
+  const cached = getCachedValue(assetPlayableCache, assetId);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const endpoints: Array<{ url: string; headers?: Record<string, string> }> = [];
+  if (Object.keys(authHeaders).length > 0) {
+    endpoints.push({
+      url: `https://apis.roblox.com/asset-delivery-api/v1/assetId/${assetId}`,
+      headers: { ...authHeaders, Accept: 'application/json' }
+    });
+  }
+  endpoints.push({
+    url: `https://assetdelivery.roblox.com/v1/assetId/${assetId}`,
+    headers: { Accept: 'application/json' }
+  });
+
+  let sawDefinitiveBlock = false;
+
+  for (const endpoint of endpoints) {
+    try {
+      let res = await fetch(endpoint.url, {
+        method: 'GET',
+        headers: endpoint.headers,
+        signal: AbortSignal.timeout(6000)
+      });
+      if (res.status === 429) {
+        await new Promise(r => setTimeout(r, 1000));
+        res = await fetch(endpoint.url, {
+          method: 'GET',
+          headers: endpoint.headers,
+          signal: AbortSignal.timeout(6000)
+        });
+      }
+
+      if (res.status === 403 || res.status === 404 || res.status === 409 || res.status === 410) {
+        sawDefinitiveBlock = true;
+        continue;
+      }
+      if (!res.ok) continue;
+
+      const data = await res.json().catch(() => null) as any;
+      if (data?.location && typeof data.location === 'string') {
+        const cdnRes = await fetch(data.location, {
+          method: 'HEAD',
+          signal: AbortSignal.timeout(4000)
+        }).catch(() => null);
+        if (!cdnRes || cdnRes.ok) {
+          setCachedValue(assetPlayableCache, assetId, true, PLAYABLE_CACHE_TTL_MS);
+          return true;
+        }
+        if (cdnRes.status === 403 || cdnRes.status === 404 || cdnRes.status === 410) {
+          sawDefinitiveBlock = true;
+        }
+      } else if (Array.isArray(data?.errors) && data.errors.length > 0) {
+        sawDefinitiveBlock = true;
+      }
+    } catch {
+    }
+  }
+
+  const result = !sawDefinitiveBlock;
+  setCachedValue(assetPlayableCache, assetId, result, PLAYABLE_CACHE_TTL_MS);
+  return result;
 }
 
 export interface ArchiveAssetResult {
@@ -605,9 +980,6 @@ export async function scanModeratedAssets({
 
   const dateFilteredAssets = allAssets.filter(asset => matchesScanDateFilter(asset.createTime, dateFilter));
   const checkDuration = isScanDurationFilterActive(durationFilter);
-  const toolboxDurations = checkDuration
-    ? await fetchBatchToolboxDurations(dateFilteredAssets.map(a => a.assetId))
-    : new Map<string, number>();
 
   const enrichedAssets: CreatorAssetItem[] = [];
   const batchSize = 10;
@@ -643,29 +1015,61 @@ export async function scanModeratedAssets({
         } catch {
         }
 
-        let durationSec = asset.durationSec ?? (toolboxDurations.has(asset.assetId) ? toolboxDurations.get(asset.assetId)! : null);
-        if (checkDuration && durationSec === null) {
-          durationSec = await fetchRobloxAudioDurationSec(asset.assetId, authHeaders);
-        }
-
         return {
           ...asset,
           displayName,
           moderationState: modState,
-          state,
-          durationSec
+          state
         };
       })
     );
     enrichedAssets.push(...resolved);
   }
 
-  const moderatedAssets = enrichedAssets.filter(
-    a =>
-      isAssetModerated(a.moderationState) &&
-      String(a.state || '').toLowerCase() !== 'archived' &&
-      (!checkDuration || matchesScanDurationFilter(a.durationSec, durationFilter))
+  const rawModerated = enrichedAssets.filter(
+    a => isAssetModerated(a.moderationState) && String(a.state || '').toLowerCase() !== 'archived'
   );
+
+  const moderatedCandidates: CreatorAssetItem[] = [];
+  for (let i = 0; i < rawModerated.length; i += batchSize) {
+    const batch = rawModerated.slice(i, i + batchSize);
+    const checked = await Promise.all(
+      batch.map(async (a) => {
+        if (a.assetType.toLowerCase() === 'audio') {
+          const playable = await isRobloxAudioPlayable(a.assetId, authHeaders);
+          if (playable) return null;
+        }
+        return a;
+      })
+    );
+    for (const item of checked) {
+      if (item) moderatedCandidates.push(item);
+    }
+  }
+
+  let moderatedAssets = moderatedCandidates;
+  if (checkDuration && moderatedCandidates.length > 0) {
+    const toolboxDurations = await fetchBatchToolboxDurations(moderatedCandidates.map(a => a.assetId));
+    const filteredModerated: CreatorAssetItem[] = [];
+
+    for (let i = 0; i < moderatedCandidates.length; i += batchSize) {
+      const batch = moderatedCandidates.slice(i, i + batchSize);
+      const checked = await Promise.all(
+        batch.map(async (asset) => {
+          const isAudio = asset.assetType.toLowerCase() === 'audio';
+          let dur = asset.durationSec ?? (toolboxDurations.has(asset.assetId) ? toolboxDurations.get(asset.assetId)! : null);
+          if (dur === null && isAudio) {
+            dur = await fetchRobloxAudioDurationSec(asset.assetId, authHeaders);
+          }
+          return matchesScanDurationFilter(dur, durationFilter) ? { ...asset, durationSec: dur } : null;
+        })
+      );
+      for (const item of checked) {
+        if (item) filteredModerated.push(item);
+      }
+    }
+    moderatedAssets = filteredModerated;
+  }
 
   return {
     moderatedAssets,
@@ -832,8 +1236,9 @@ export async function archiveAssetsByDate({
       const batch = dateMatchedAssets.slice(i, i + 10);
       const checked = await Promise.all(
         batch.map(async (asset) => {
+          const isAudio = asset.assetType.toLowerCase() === 'audio';
           let dur = asset.durationSec ?? (toolboxDurations.has(asset.assetId) ? toolboxDurations.get(asset.assetId)! : null);
-          if (dur === null) {
+          if (dur === null && isAudio) {
             dur = await fetchRobloxAudioDurationSec(asset.assetId, authHeaders);
           }
           return matchesScanDurationFilter(dur, durationFilter) ? asset : null;
@@ -1013,16 +1418,27 @@ async function probeAudioDurationFromFile(filePath: string): Promise<number | nu
 
 async function fetchBatchToolboxDurations(assetIds: string[]): Promise<Map<string, number>> {
   const durations = new Map<string, number>();
-  const batchSize = 50;
+  const uncachedIds: string[] = [];
 
-  for (let i = 0; i < assetIds.length; i += batchSize) {
-    const chunk = assetIds.slice(i, i + batchSize);
+  for (const id of assetIds) {
+    const cached = getCachedValue(audioDurationCache, id);
+    if (cached !== undefined) {
+      durations.set(id, cached);
+    } else {
+      uncachedIds.push(id);
+    }
+  }
+
+  const batchSize = 50;
+  for (let i = 0; i < uncachedIds.length; i += batchSize) {
+    const chunk = uncachedIds.slice(i, i + batchSize);
     if (chunk.length === 0) continue;
     try {
       const url = `https://apis.roblox.com/toolbox-service/v1/items/details?assetIds=${chunk.join(',')}`;
       const res = await fetch(url, {
         method: 'GET',
-        headers: { Accept: 'application/json' }
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(8000)
       });
       if (!res.ok) continue;
       const json = await res.json().catch(() => null) as any;
@@ -1033,6 +1449,7 @@ async function fetchBatchToolboxDurations(assetIds: string[]): Promise<Map<strin
         const dur = asset?.duration;
         if (id && typeof dur === 'number' && Number.isFinite(dur) && dur >= 0) {
           durations.set(id, dur);
+          setCachedValue(audioDurationCache, id, dur, DURATION_CACHE_TTL_MS);
         }
       }
     } catch {
@@ -1068,6 +1485,11 @@ async function fetchRobloxAudioDurationSec(
   assetId: string,
   authHeaders: Record<string, string>
 ): Promise<number | null> {
+  const cached = getCachedValue(audioDurationCache, assetId);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const endpoints: Array<{ url: string; headers?: Record<string, string> }> = [];
   if (Object.keys(authHeaders).length > 0) {
     endpoints.push({
@@ -1084,13 +1506,15 @@ async function fetchRobloxAudioDurationSec(
     try {
       const res = await fetch(endpoint.url, {
         method: 'GET',
-        headers: endpoint.headers
+        headers: endpoint.headers,
+        signal: AbortSignal.timeout(6000)
       });
       if (!res.ok) continue;
       const data = await res.json().catch(() => null) as any;
       if (data?.location && typeof data.location === 'string') {
         const probed = await probeAudioDurationViaFetch(data.location);
         if (probed !== null) {
+          setCachedValue(audioDurationCache, assetId, probed, DURATION_CACHE_TTL_MS);
           return probed;
         }
       }
@@ -1098,10 +1522,14 @@ async function fetchRobloxAudioDurationSec(
     }
   }
 
-  return probeAudioDurationViaFetch(
+  const fallback = await probeAudioDurationViaFetch(
     `https://assetdelivery.roblox.com/v1/asset/?id=${assetId}`,
     Object.keys(authHeaders).length > 0 ? authHeaders : undefined
   );
+  if (fallback !== null) {
+    setCachedValue(audioDurationCache, assetId, fallback, DURATION_CACHE_TTL_MS);
+  }
+  return fallback;
 }
 
 export function matchesScanDateFilter(createTime?: string, dateFilter?: ScanDateFilter): boolean {
@@ -1239,8 +1667,14 @@ export async function scanCreatorAudioAssets({
         }
 
         const isArchived = String(state || '').toLowerCase() === 'archived';
-        if (isAssetModerated(modState) || isArchived) {
+        if (isArchived) {
           return { status: 'moderated' };
+        }
+        if (isAssetModerated(modState)) {
+          const playable = await isRobloxAudioPlayable(asset.assetId, authHeaders);
+          if (!playable) {
+            return { status: 'moderated' };
+          }
         }
 
         if (checkDuration) {

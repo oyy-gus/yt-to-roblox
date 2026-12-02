@@ -31,6 +31,9 @@ interface CreatorAssetItem {
   moderationState: string;
   state?: string;
   createTime?: string;
+  updatedTime?: string;
+  revisionId?: string;
+  playable?: boolean | null;
   assetUrl: string;
   durationSec?: number | null;
 }
@@ -137,6 +140,12 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
     successCount: number;
     failCount: number;
     results: PermissionGrantResult[];
+  } | null>(null);
+  const [isRevoking, setIsRevoking] = useState(false);
+  const [isCheckingPerm, setIsCheckingPerm] = useState(false);
+  const [inspectedPermissions, setInspectedPermissions] = useState<{
+    assetId: string;
+    permissions: Array<{ subjectType: string; subjectId: string; action: string }>;
   } | null>(null);
 
   const hasAuth = Boolean(robloxConfig?.accessToken?.trim() || robloxConfig?.apiKey?.trim());
@@ -366,6 +375,105 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
       setErrorMsg(err.message || 'Terjadi kesalahan saat memberikan permission.');
     } finally {
       setIsGranting(false);
+    }
+  };
+
+  const handleCheckPermissions = async (assetId: string) => {
+    setErrorMsg(null);
+    setInspectedPermissions(null);
+    if (!hasAuth) {
+      setErrorMsg('Silakan login Roblox OAuth atau isi API Key terlebih dahulu.');
+      return;
+    }
+    setIsCheckingPerm(true);
+    try {
+      const res = await fetch(`${getNormalizedApiUrl()}/roblox/permissions/list`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: robloxConfig.apiKey,
+          accessToken: robloxConfig.accessToken,
+          assetId
+        })
+      });
+      const json = await res.json();
+      if (!json.success || !json.data) {
+        throw new Error(json.error || 'Gagal membaca permission asset.');
+      }
+      setInspectedPermissions({
+        assetId,
+        permissions: Array.isArray(json.data.permissions) ? json.data.permissions : []
+      });
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Terjadi kesalahan saat memeriksa permission asset.');
+    } finally {
+      setIsCheckingPerm(false);
+    }
+  };
+
+  const handleRevokePermissions = async (single?: {
+    assetId: string;
+    subjectType: PermissionSubjectType;
+    subjectId: string;
+    action: 'Use' | 'Edit';
+  }) => {
+    setErrorMsg(null);
+    setGrantSummary(null);
+
+    if (!hasAuth) {
+      setErrorMsg('Silakan login Roblox OAuth atau isi API Key terlebih dahulu.');
+      return;
+    }
+
+    const targetAssetIds = single ? [single.assetId] : effectiveAssetIds;
+    const targetSubType = single ? single.subjectType : subjectType;
+    const targetList = single ? [single.subjectId] : parsedTargetIds;
+    const targetAct = single ? single.action : permissionAction;
+
+    if (targetAssetIds.length === 0) {
+      setErrorMsg('Pilih atau masukkan minimal 1 Asset ID terlebih dahulu.');
+      return;
+    }
+    if (targetList.length === 0) {
+      setErrorMsg(`Masukkan minimal 1 ${targetSubType} ID yang valid.`);
+      return;
+    }
+
+    setIsRevoking(true);
+    try {
+      const res = await fetch(`${getNormalizedApiUrl()}/roblox/permissions/revoke`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: robloxConfig.apiKey,
+          accessToken: robloxConfig.accessToken,
+          assetIds: targetAssetIds,
+          subjectType: targetSubType,
+          targetIds: targetList,
+          action: targetAct
+        })
+      });
+      const json = await res.json();
+      if (!json.data) {
+        throw new Error(json.error || 'Gagal mencabut permission.');
+      }
+      setGrantSummary({
+        successCount: json.data.successCount || 0,
+        failCount: json.data.failCount || 0,
+        results: json.data.results || []
+      });
+      if (single && inspectedPermissions && inspectedPermissions.assetId === single.assetId) {
+        setInspectedPermissions({
+          assetId: single.assetId,
+          permissions: inspectedPermissions.permissions.filter(
+            p => !(p.subjectType === single.subjectType && p.subjectId === single.subjectId && p.action === single.action)
+          )
+        });
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Terjadi kesalahan saat mencabut permission.');
+    } finally {
+      setIsRevoking(false);
     }
   };
 
@@ -886,9 +994,30 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                                     {formatDurationBadge(asset.durationSec)}
                                   </span>
                                 )}
-                                {asset.moderationState?.toUpperCase().includes('REJECTED') && (
-                                  <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[10px] shrink-0">
-                                    Moderated
+                                {asset.moderationState?.toUpperCase().includes('REVIEW') && (
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] shrink-0">
+                                    Reviewing
+                                  </span>
+                                )}
+                                {asset.moderationState?.toUpperCase().includes('APPROVED') && (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-[10px] shrink-0">
+                                    Approved
+                                  </span>
+                                )}
+                                {(asset.moderationState?.toUpperCase().includes('REJECTED') ||
+                                  asset.moderationState?.toUpperCase().includes('MODERATED')) && (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full border text-[10px] shrink-0 ${
+                                      asset.playable === true
+                                        ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                                        : 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                                    }`}
+                                  >
+                                    {asset.playable === true
+                                      ? 'Moderated • Playable'
+                                      : asset.playable === false
+                                        ? 'Moderated • Blocked'
+                                        : 'Moderated'}
                                   </span>
                                 )}
                                 {asset.state?.toLowerCase() === 'archived' && (
@@ -899,9 +1028,19 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                               </div>
                               <div className="text-[11px] text-neutral-400">
                                 ID: {asset.assetId}
+                                {asset.revisionId && (
+                                  <span className="ml-2 text-neutral-500 font-mono">
+                                    • Rev {asset.revisionId}
+                                  </span>
+                                )}
                                 {asset.createTime && (
                                   <span className="ml-2 text-neutral-500">
                                     • {new Date(asset.createTime).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                  </span>
+                                )}
+                                {asset.updatedTime && asset.updatedTime !== asset.createTime && (
+                                  <span className="ml-2 text-neutral-500">
+                                    • Upd {new Date(asset.updatedTime).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}
                                   </span>
                                 )}
                               </div>
@@ -1497,8 +1636,85 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
               </>
             )}
 
+            {subTab === 'permission' && inspectedPermissions && (
+              <div className="rounded-xl p-3.5 border border-amber-500/25 bg-black/30 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-amber-300">
+                    Permission Aktif untuk Asset ID {inspectedPermissions.assetId} ({inspectedPermissions.permissions.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setInspectedPermissions(null)}
+                    className="text-[11px] text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
+                {inspectedPermissions.permissions.length === 0 ? (
+                  <p className="text-[11px] text-neutral-400">Belum ada permission tambahan yang tercatat pada asset ini.</p>
+                ) : (
+                  <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                    {inspectedPermissions.permissions.map((perm, idx) => (
+                      <div
+                        key={`${perm.subjectType}-${perm.subjectId}-${perm.action}-${idx}`}
+                        className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#0c0d12] border border-white/[0.06]"
+                      >
+                        <span className="text-neutral-200 font-mono text-[11px]">
+                          {perm.subjectType} ID: {perm.subjectId} • <span className="text-emerald-300">{perm.action}</span>
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isRevoking}
+                          onClick={() =>
+                            handleRevokePermissions({
+                              assetId: inspectedPermissions.assetId,
+                              subjectType: (perm.subjectType as PermissionSubjectType) || 'Universe',
+                              subjectId: perm.subjectId,
+                              action: perm.action === 'Edit' ? 'Edit' : 'Use'
+                            })
+                          }
+                          className="px-2.5 py-0.5 rounded-md bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-[10px] font-semibold cursor-pointer disabled:opacity-45"
+                        >
+                          Cabut
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {subTab === 'permission' && (
               <>
+                <button
+                  type="button"
+                  onClick={() => handleCheckPermissions(effectiveAssetIds[0])}
+                  disabled={isCheckingPerm || effectiveAssetIds.length === 0}
+                  title="Cek daftar Universe/User/Group yang memiliki permission pada asset pertama yang dipilih"
+                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-amber-300 hover:text-amber-200 border-amber-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
+                >
+                  {isCheckingPerm ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ListChecks className="w-3.5 h-3.5" />
+                  )}
+                  <span>Cek Permission</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleRevokePermissions()}
+                  disabled={isRevoking || effectiveAssetIds.length === 0 || parsedTargetIds.length === 0}
+                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
+                >
+                  {isRevoking ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <XCircle className="w-3.5 h-3.5" />
+                  )}
+                  <span>Cabut Permission ({effectiveAssetIds.length})</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => handleArchiveByDate('selected')}

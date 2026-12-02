@@ -1,4 +1,5 @@
 import { URL } from 'url';
+import { extractSupportedUrl } from '../../utils/urlExtractor.js';
 
 const ALLOWED_DOMAINS = [
   'youtube.com',
@@ -9,7 +10,12 @@ const ALLOWED_DOMAINS = [
   'soundcloud.com',
   'www.soundcloud.com',
   'm.soundcloud.com',
-  'on.soundcloud.com'
+  'on.soundcloud.com',
+  'tiktok.com',
+  'www.tiktok.com',
+  'm.tiktok.com',
+  'vm.tiktok.com',
+  'vt.tiktok.com'
 ];
 
 const BLOCKED_HOSTNAMES = [
@@ -40,9 +46,11 @@ export function validateUrl(rawUrl: string | null | undefined): ValidatedUrl {
     };
   }
 
+  const cleanedUrl = extractSupportedUrl(rawUrl);
+
   let parsedUrl: URL;
   try {
-    parsedUrl = new URL(rawUrl.trim());
+    parsedUrl = new URL(cleanedUrl);
   } catch (_) {
     return {
       isValid: false,
@@ -76,7 +84,7 @@ export function validateUrl(rawUrl: string | null | undefined): ValidatedUrl {
   if (!isAllowedDomain) {
     return {
       isValid: false,
-      reason: `Domain '${hostname}' is not supported. Supported domains: YouTube, YouTube Music, youtu.be, SoundCloud`,
+      reason: `Domain '${hostname}' is not supported. Supported domains: YouTube, YouTube Music, youtu.be, SoundCloud, TikTok`,
       type: 'unsupported'
     };
   }
@@ -89,6 +97,18 @@ export function validateUrl(rawUrl: string | null | undefined): ValidatedUrl {
       normalizedUrl: parsedUrl.href,
       domain: hostname,
       type: isSet ? 'playlist' : 'track',
+      videoId: null,
+      playlistId: null
+    };
+  }
+
+  const isTikTok = hostname === 'tiktok.com' || hostname.endsWith('.tiktok.com');
+  if (isTikTok) {
+    return {
+      isValid: true,
+      normalizedUrl: parsedUrl.href,
+      domain: hostname,
+      type: 'track',
       videoId: null,
       playlistId: null
     };

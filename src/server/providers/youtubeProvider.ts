@@ -87,8 +87,9 @@ export class YouTubeProviderAdapter extends BaseProviderAdapter {
     }
 
     const isSoundCloud = Boolean(urlInfo.domain?.includes('soundcloud.com'));
+    const isYouTubeDomain = Boolean(urlInfo.domain?.includes('youtube.com') || urlInfo.domain === 'youtu.be');
     const apiKey = (process.env.YOUTUBE_API_KEY || '').trim();
-    if (apiKey && !isSoundCloud) {
+    if (apiKey && isYouTubeDomain) {
       try {
         const apiMetadata = await this._fetchWithYouTubeDataApi(urlInfo, apiKey);
         if (apiMetadata) {
