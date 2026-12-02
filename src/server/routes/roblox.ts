@@ -267,7 +267,8 @@ router.post('/assets/archive', async (req, res) => {
       creatorType = 'user',
       assetType = 'Audio',
       assetIds,
-      dateFilter
+      dateFilter,
+      durationFilter
     } = req.body;
 
     const data = await archiveAssetsByDate({
@@ -277,7 +278,8 @@ router.post('/assets/archive', async (req, res) => {
       creatorType,
       assetType,
       assetIds,
-      dateFilter
+      dateFilter,
+      durationFilter
     });
 
     const successCount = data.results.filter(r => r.success).length;
@@ -306,7 +308,9 @@ router.post('/assets/scan-moderated', async (req, res) => {
       accessToken,
       creatorId,
       creatorType = 'user',
-      assetType = 'All'
+      assetType = 'All',
+      dateFilter,
+      durationFilter
     } = req.body;
 
     const data = await scanModeratedAssets({
@@ -314,7 +318,9 @@ router.post('/assets/scan-moderated', async (req, res) => {
       accessToken,
       creatorId,
       creatorType,
-      assetType
+      assetType,
+      dateFilter,
+      durationFilter
     });
 
     return res.json({
@@ -337,7 +343,9 @@ router.post('/assets/archive-moderated', async (req, res) => {
       creatorId,
       creatorType = 'user',
       assetIds,
-      assetType = 'All'
+      assetType = 'All',
+      dateFilter,
+      durationFilter
     } = req.body;
 
     const data = await archiveModeratedAssets({
@@ -346,7 +354,9 @@ router.post('/assets/archive-moderated', async (req, res) => {
       creatorId,
       creatorType,
       assetIds,
-      assetType
+      assetType,
+      dateFilter,
+      durationFilter
     });
 
     const successCount = data.results.filter(r => r.success).length;
@@ -370,13 +380,14 @@ router.post('/assets/archive-moderated', async (req, res) => {
 
 router.post('/assets/scan', async (req, res) => {
   try {
-    const { apiKey, accessToken, creatorId, creatorType = 'user', dateFilter, speed } = req.body;
+    const { apiKey, accessToken, creatorId, creatorType = 'user', dateFilter, durationFilter, speed } = req.body;
     const data = await scanCreatorAudioAssets({
       apiKey,
       accessToken,
       creatorId,
       creatorType,
       dateFilter,
+      durationFilter,
       speed
     });
     return res.json({

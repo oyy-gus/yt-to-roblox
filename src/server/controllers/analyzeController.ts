@@ -10,6 +10,9 @@ function toSafeFilename(title: string, index: number | null): string {
   return `${prefix}${safeTitle}.mp3`;
 }
 
+const MIN_ANALYSIS_DURATION_SEC = 100;
+const MAX_ANALYSIS_DURATION_SEC = 420;
+
 export async function analyzeUrlHandler(req: Request, res: Response, next: NextFunction): Promise<any> {
   try {
     const { url } = req.body;
@@ -30,7 +33,9 @@ export async function analyzeUrlHandler(req: Request, res: Response, next: NextF
       if (!entry.id || seenIds.has(entry.id)) return false;
       if (entry.isPrivate || entry.isUnavailable) return false;
       if (isUnavailableYouTubeTrack({ title: entry.title, url: entry.url })) return false;
-      if (entry.durationSec && entry.durationSec > 420) return false;
+      if (entry.durationSec && (entry.durationSec < MIN_ANALYSIS_DURATION_SEC || entry.durationSec > MAX_ANALYSIS_DURATION_SEC)) {
+        return false;
+      }
       seenIds.add(entry.id);
       return true;
     });
@@ -44,8 +49,8 @@ export async function analyzeUrlHandler(req: Request, res: Response, next: NextF
       const errorMsg = allPrivate
         ? 'Tidak ada lagu yang ditampilkan karena video bersifat private.'
         : hasPrivate || hasUnavailable
-          ? 'Tidak ada lagu yang ditampilkan karena semua lagu tidak tersedia/rusak, bersifat private, atau berdurasi lebih dari 7 menit (batas maksimum Roblox).'
-          : 'Tidak ada lagu yang ditampilkan karena semua lagu berdurasi lebih dari 7 menit (batas maksimum Roblox).';
+          ? 'Tidak ada lagu yang ditampilkan karena semua lagu tidak tersedia/rusak, bersifat private, atau berdurasi di luar batas (1 menit 40 detik – 7 menit).'
+          : 'Tidak ada lagu yang ditampilkan karena semua lagu berdurasi di bawah 1 menit 40 detik atau lebih dari 7 menit (batas maksimum Roblox).';
 
       return res.status(400).json({
         success: false,

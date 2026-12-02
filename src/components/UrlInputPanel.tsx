@@ -155,7 +155,7 @@ export default function UrlInputPanel({
               <span>Pengaturan Audio &amp; Bypass Speed</span>
             </span>
             <span className="text-[11px] text-amber-300/80">
-              Batas durasi Roblox: maks 7 menit (420 detik)
+              Filter durasi lagu: 1 menit 40 detik – 7 menit (maks Roblox)
             </span>
           </div>
 

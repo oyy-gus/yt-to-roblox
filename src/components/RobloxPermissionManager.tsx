@@ -16,10 +16,12 @@ import {
   Copy,
   Check,
   Download,
-  Calendar
+  Calendar,
+  Clock
 } from 'lucide-react';
 import { getNormalizedApiUrl } from '../utils/api';
 import { formatAudioExportList } from '../utils/audioExportFormatter';
+import { parseDurationInput } from '../utils/durationParser';
 import type { PermissionGrantResult, PermissionSubjectType, RobloxConfig } from '../types/index.js';
 
 interface CreatorAssetItem {
@@ -30,6 +32,17 @@ interface CreatorAssetItem {
   state?: string;
   createTime?: string;
   assetUrl: string;
+  durationSec?: number | null;
+}
+
+function formatDurationBadge(seconds?: number | null): string | null {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return null;
+  }
+  const total = Math.round(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 interface RobloxPermissionManagerProps {
@@ -104,6 +117,10 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
     return `${y}-${m}`;
   });
   const [scanSpeedValue, setScanSpeedValue] = useState<string>('');
+  const [scanDurationMode, setScanDurationMode] = useState<'all' | 'below' | 'exact' | 'above' | 'range'>('all');
+  const [scanDurationTarget, setScanDurationTarget] = useState<string>('');
+  const [scanDurationMin, setScanDurationMin] = useState<string>('');
+  const [scanDurationMax, setScanDurationMax] = useState<string>('');
   const [archivingSingleId, setArchivingSingleId] = useState<string | null>(null);
   const [isArchivingByDate, setIsArchivingByDate] = useState(false);
   const [scanResult, setScanResult] = useState<{
@@ -111,6 +128,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
     count: number;
     skippedModerated: number;
     skippedDateFilter: number;
+    skippedDurationFilter: number;
   } | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
   const [archiveMessage, setArchiveMessage] = useState<string | null>(null);
@@ -128,9 +146,55 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
 
   const effectiveAssetIds = assetSourceMode === 'account' ? selectedAssetIds : parsedManualAssets;
 
+  const buildDurationFilterPayload = (): {
+    ok: boolean;
+    durationFilter?: {
+      mode: 'all' | 'below' | 'exact' | 'above' | 'range';
+      targetSeconds?: number | null;
+      minSeconds?: number | null;
+      maxSeconds?: number | null;
+    };
+  } => {
+    if (scanDurationMode === 'all') {
+      return { ok: true, durationFilter: { mode: 'all' } };
+    }
+    if (scanDurationMode === 'below' || scanDurationMode === 'exact' || scanDurationMode === 'above') {
+      const targetSeconds = parseDurationInput(scanDurationTarget);
+      if (Number.isNaN(targetSeconds)) {
+        setErrorMsg('Format durasi tidak valid. Gunakan angka detik (misal: 90) atau format menit:detik (misal: 1:30).');
+        return { ok: false };
+      }
+      if (targetSeconds === null) {
+        setErrorMsg('Isi durasi target terlebih dahulu untuk mode filter durasi yang dipilih.');
+        return { ok: false };
+      }
+      return { ok: true, durationFilter: { mode: scanDurationMode, targetSeconds } };
+    }
+
+    const minSeconds = parseDurationInput(scanDurationMin);
+    const maxSeconds = parseDurationInput(scanDurationMax);
+    if (Number.isNaN(minSeconds) || Number.isNaN(maxSeconds)) {
+      setErrorMsg('Format durasi tidak valid. Gunakan angka detik (misal: 90) atau format menit:detik (misal: 1:30).');
+      return { ok: false };
+    }
+    if (minSeconds === null && maxSeconds === null) {
+      setErrorMsg('Isi minimal salah satu batas durasi (Durasi Min atau Durasi Max) untuk filter durasi.');
+      return { ok: false };
+    }
+    if (minSeconds !== null && maxSeconds !== null && minSeconds > maxSeconds) {
+      setErrorMsg('Durasi minimal tidak boleh lebih besar dari durasi maksimal.');
+      return { ok: false };
+    }
+    return { ok: true, durationFilter: { mode: 'range', minSeconds, maxSeconds } };
+  };
+
   const filteredAssets = useMemo(() => {
     const q = assetSearch.trim().toLowerCase();
     const tFilter = assetTypeFilter.toLowerCase();
+    const parsedTarget = parseDurationInput(scanDurationTarget);
+    const parsedMin = parseDurationInput(scanDurationMin);
+    const parsedMax = parseDurationInput(scanDurationMax);
+
     return assets.filter((a) => {
       const matchesType =
         tFilter === 'all' ||
@@ -159,9 +223,43 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
           }
         }
       }
-      return matchesType && matchesQuery && matchesDate;
+
+      let matchesDuration = true;
+      if (subTab !== 'permission' && scanDurationMode !== 'all') {
+        const dur = a.durationSec;
+        if (dur === null || dur === undefined || !Number.isFinite(dur)) {
+          matchesDuration = false;
+        } else if (scanDurationMode === 'below' && parsedTarget !== null && !Number.isNaN(parsedTarget)) {
+          matchesDuration = dur < parsedTarget;
+        } else if (scanDurationMode === 'exact' && parsedTarget !== null && !Number.isNaN(parsedTarget)) {
+          matchesDuration = Math.round(dur) === Math.round(parsedTarget);
+        } else if (scanDurationMode === 'above' && parsedTarget !== null && !Number.isNaN(parsedTarget)) {
+          matchesDuration = dur > parsedTarget;
+        } else if (scanDurationMode === 'range') {
+          if (parsedMin !== null && !Number.isNaN(parsedMin) && dur < parsedMin) {
+            matchesDuration = false;
+          }
+          if (parsedMax !== null && !Number.isNaN(parsedMax) && dur > parsedMax) {
+            matchesDuration = false;
+          }
+        }
+      }
+
+      return matchesType && matchesQuery && matchesDate && matchesDuration;
     });
-  }, [assets, assetSearch, assetTypeFilter, scanDateMode, scanDateValue, scanMonthValue]);
+  }, [
+    assets,
+    assetSearch,
+    assetTypeFilter,
+    scanDateMode,
+    scanDateValue,
+    scanMonthValue,
+    scanDurationMode,
+    scanDurationTarget,
+    scanDurationMin,
+    scanDurationMax,
+    subTab
+  ]);
 
   const handleLoadAssets = async (append = false, overrideAssetType?: string) => {
     setErrorMsg(null);
@@ -285,6 +383,9 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
       return;
     }
 
+    const durationCheck = buildDurationFilterPayload();
+    if (!durationCheck.ok) return;
+
     setIsScanningModerated(true);
     try {
       const res = await fetch(`${getNormalizedApiUrl()}/roblox/assets/scan-moderated`, {
@@ -295,7 +396,14 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
           accessToken: robloxConfig.accessToken,
           creatorId: robloxConfig.creatorId,
           creatorType: robloxConfig.creatorType || 'user',
-          assetType: assetTypeFilter || 'All'
+          assetType: assetTypeFilter || 'All',
+          dateFilter: {
+            mode: scanDateMode,
+            date: scanDateMode === 'date' ? scanDateValue : undefined,
+            month: scanDateMode === 'month' ? scanMonthValue : undefined,
+            tzOffsetMinutes: new Date().getTimezoneOffset()
+          },
+          durationFilter: durationCheck.durationFilter
         })
       });
 
@@ -333,6 +441,11 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
       return;
     }
 
+    const durationCheck = !explicitAssetIds?.length
+      ? buildDurationFilterPayload()
+      : { ok: true, durationFilter: undefined };
+    if (!durationCheck.ok) return;
+
     setIsArchiving(true);
     try {
       const res = await fetch(`${getNormalizedApiUrl()}/roblox/assets/archive-moderated`, {
@@ -344,7 +457,16 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
           creatorId: robloxConfig.creatorId,
           creatorType: robloxConfig.creatorType || 'user',
           assetType: assetTypeFilter || 'All',
-          assetIds: explicitAssetIds && explicitAssetIds.length > 0 ? explicitAssetIds : undefined
+          assetIds: explicitAssetIds && explicitAssetIds.length > 0 ? explicitAssetIds : undefined,
+          dateFilter: !explicitAssetIds?.length
+            ? {
+                mode: scanDateMode,
+                date: scanDateMode === 'date' ? scanDateValue : undefined,
+                month: scanDateMode === 'month' ? scanMonthValue : undefined,
+                tzOffsetMinutes: new Date().getTimezoneOffset()
+              }
+            : undefined,
+          durationFilter: durationCheck.durationFilter
         })
       });
 
@@ -430,19 +552,28 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
         return;
       }
     } else {
-      if (scanDateMode === 'all') {
-        setErrorMsg('Pilih filter Tanggal/Bulan terlebih dahulu untuk mengarsipkan semua asset pada tanggal/bulan tersebut.');
+      if (scanDateMode === 'all' && scanDurationMode === 'all') {
+        setErrorMsg('Pilih filter Tanggal/Bulan atau Filter Durasi terlebih dahulu untuk mengarsipkan asset.');
         return;
       }
       if (!robloxConfig.creatorId?.trim()) {
         setErrorMsg('Creator ID (User ID atau Group ID) wajib diisi.');
         return;
       }
-      const label = scanDateMode === 'date' ? `tanggal ${scanDateValue}` : `bulan ${scanMonthValue}`;
-      if (typeof window !== 'undefined' && !window.confirm(`Yakin ingin mengarsipkan SEMUA asset ${assetTypeFilter} pada ${label}?`)) {
+      const durationCheck = buildDurationFilterPayload();
+      if (!durationCheck.ok) return;
+
+      const labelParts: string[] = [];
+      if (scanDateMode === 'date') labelParts.push(`tanggal ${scanDateValue}`);
+      if (scanDateMode === 'month') labelParts.push(`bulan ${scanMonthValue}`);
+      if (scanDurationMode !== 'all') labelParts.push(`filter durasi`);
+      const label = labelParts.join(' & ');
+      if (typeof window !== 'undefined' && !window.confirm(`Yakin ingin mengarsipkan SEMUA asset ${assetTypeFilter} yang cocok dengan ${label}?`)) {
         return;
       }
     }
+
+    const durationPayload = mode === 'dateFilter' ? buildDurationFilterPayload().durationFilter : undefined;
 
     setIsArchivingByDate(true);
     try {
@@ -467,7 +598,8 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                   date: scanDateMode === 'date' ? scanDateValue : undefined,
                   month: scanDateMode === 'month' ? scanMonthValue : undefined,
                   tzOffsetMinutes: new Date().getTimezoneOffset()
-                }
+                },
+                durationFilter: durationPayload
               }
         )
       });
@@ -512,6 +644,9 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
       return;
     }
 
+    const durationCheck = buildDurationFilterPayload();
+    if (!durationCheck.ok) return;
+
     setIsScanning(true);
     try {
       const res = await fetch(`${getNormalizedApiUrl()}/roblox/assets/scan`, {
@@ -528,6 +663,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
             month: scanDateMode === 'month' ? scanMonthValue : undefined,
             tzOffsetMinutes: new Date().getTimezoneOffset()
           },
+          durationFilter: durationCheck.durationFilter,
           speed: scanSpeedValue ? Number(scanSpeedValue) : undefined
         })
       });
@@ -542,7 +678,8 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
         jsonText: formatAudioExportList(audios),
         count: audios.length,
         skippedModerated: json.data.skippedModerated || 0,
-        skippedDateFilter: json.data.skippedDateFilter || 0
+        skippedDateFilter: json.data.skippedDateFilter || 0,
+        skippedDurationFilter: json.data.skippedDurationFilter || 0
       });
     } catch (err: any) {
       setErrorMsg(err.message || 'Terjadi kesalahan saat scan audio Roblox.');
@@ -564,24 +701,14 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
           </div>
           <div>
             <h3 className="text-sm font-bold text-white">
-              Auto-Permission, Auto-Archive &amp; Scan Asset Roblox
+              Kelola Asset, Moderasi &amp; Scan Audio Roblox
             </h3>
             <p className="text-xs text-neutral-400">
-              Pusat pengaturan permission (Universe / User / Group), auto-archive asset moderated, dan scan audio JSON.
+              Pusat pengaturan permission (Universe / User / Group), moderasi &amp; archive asset, dan scan audio JSON.
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          {robloxConfig.autoPermission?.enabled && (
-            <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-medium">
-              Auto-Perm Aktif ({parsedTargetIds.length} ID)
-            </span>
-          )}
-          {robloxConfig.autoArchiveModerated && (
-            <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[11px] font-medium">
-              Auto-Archive Aktif
-            </span>
-          )}
           <span className="p-2 rounded-xl bg-white/[0.04] text-neutral-300">
             {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </span>
@@ -629,29 +756,6 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
             </button>
           </div>
 
-          <div className="rounded-2xl bg-black/25 border border-white/[0.08] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="flex items-center gap-2.5 text-xs font-semibold text-amber-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(robloxConfig.autoPermission?.enabled)}
-                onChange={(e) => updateAutoPermission({ enabled: e.target.checked })}
-                className="accent-[#f59e0b] w-3.5 h-3.5 shrink-0"
-              />
-              <span>Auto-Permission otomatis saat upload lagu baru</span>
-            </label>
-
-            <label className="flex items-center gap-2.5 text-xs font-semibold text-rose-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(robloxConfig.autoArchiveModerated)}
-                onChange={(e) =>
-                  setRobloxConfig({ ...robloxConfig, autoArchiveModerated: e.target.checked })
-                }
-                className="accent-rose-500 w-3.5 h-3.5 shrink-0"
-              />
-              <span>Auto-Archive otomatis jika upload terkena moderasi</span>
-            </label>
-          </div>
           {subTab === 'permission' && (
             <>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -777,6 +881,11 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                                 <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] shrink-0">
                                   {asset.assetType}
                                 </span>
+                                {formatDurationBadge(asset.durationSec) && (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-mono shrink-0">
+                                    {formatDurationBadge(asset.durationSec)}
+                                  </span>
+                                )}
                                 {asset.moderationState?.toUpperCase().includes('REJECTED') && (
                                   <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[10px] shrink-0">
                                     Moderated
@@ -955,7 +1064,8 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                   <FileJson className="w-4 h-4" />
                   <span>
                     Hasil Scan: {scanResult.count} audio aktif ({scanResult.skippedModerated} moderated/archived dilewati
-                    {scanResult.skippedDateFilter > 0 ? `, ${scanResult.skippedDateFilter} di luar filter tanggal` : ''})
+                    {scanResult.skippedDateFilter > 0 ? `, ${scanResult.skippedDateFilter} di luar filter tanggal` : ''}
+                    {scanResult.skippedDurationFilter > 0 ? `, ${scanResult.skippedDurationFilter} di luar filter durasi` : ''})
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1153,19 +1263,154 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
               </div>
             )}
 
+            {subTab !== 'permission' && (
+              <div className="space-y-2.5 pt-2.5 border-t border-white/[0.06]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-neutral-200 font-semibold">
+                    <Clock className="w-4 h-4 text-emerald-400" />
+                    <span>Filter Durasi Audio (Scan / Moderasi &amp; Archive)</span>
+                  </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        { mode: 'all' as const, label: 'Semua Durasi' },
+                        { mode: 'below' as const, label: 'Di Bawah (<)' },
+                        { mode: 'exact' as const, label: 'Sesuai Durasi (=)' },
+                        { mode: 'above' as const, label: 'Di Atas (>)' },
+                        { mode: 'range' as const, label: 'Rentang (Min - Max)' }
+                      ].map((opt) => (
+                        <button
+                          key={opt.mode}
+                          type="button"
+                          onClick={() => setScanDurationMode(opt.mode)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                            scanDurationMode === opt.mode
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                              : 'bg-white/[0.04] text-neutral-400 border-white/[0.08] hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {(scanDurationMode === 'below' || scanDurationMode === 'exact' || scanDurationMode === 'above') && (
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-neutral-400 block">
+                          {scanDurationMode === 'below'
+                            ? 'Scan audio dengan durasi di bawah (detik atau mm:ss)'
+                            : scanDurationMode === 'exact'
+                              ? 'Scan audio dengan durasi tepat/sama dengan (detik atau mm:ss)'
+                              : 'Scan audio dengan durasi di atas (detik atau mm:ss)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={scanDurationTarget}
+                          onChange={(e) => setScanDurationTarget(e.target.value)}
+                          placeholder="Contoh: 90 atau 1:30 (bebas atur berapa saja)"
+                          className="w-full sm:max-w-xs music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-neutral-500 mr-1">Preset cepat:</span>
+                        {[
+                          { label: '30 detik', val: '0:30' },
+                          { label: '1 menit', val: '1:00' },
+                          { label: '2 menit', val: '2:00' },
+                          { label: '3 menit', val: '3:00' },
+                          { label: '5 menit', val: '5:00' }
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => setScanDurationTarget(preset.val)}
+                            className="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-neutral-300 text-[11px] cursor-pointer"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-neutral-500">
+                        {scanDurationMode === 'below'
+                          ? 'Hanya menampilkan audio yang durasinya lebih pendek dari durasi target.'
+                          : scanDurationMode === 'exact'
+                            ? 'Hanya menampilkan audio yang durasinya sama dengan durasi target (pembulatan ke detik terdekat).'
+                            : 'Hanya menampilkan audio yang durasinya lebih panjang dari durasi target.'}
+                      </p>
+                    </div>
+                  )}
+
+                  {scanDurationMode === 'range' && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] text-neutral-400 block">
+                            Durasi Minimal (detik atau mm:ss)
+                          </label>
+                          <input
+                            type="text"
+                            value={scanDurationMin}
+                            onChange={(e) => setScanDurationMin(e.target.value)}
+                            placeholder="Contoh: 0 atau 0:30"
+                            className="w-full music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] text-neutral-400 block">
+                            Durasi Maksimal (detik atau mm:ss)
+                          </label>
+                          <input
+                            type="text"
+                            value={scanDurationMax}
+                            onChange={(e) => setScanDurationMax(e.target.value)}
+                            placeholder="Contoh: 180 atau 3:00 (bebas)"
+                            className="w-full music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-neutral-500 mr-1">Preset cepat:</span>
+                        {[
+                          { label: '< 1 menit', min: '0', max: '1:00' },
+                          { label: '1 - 3 menit', min: '1:00', max: '3:00' },
+                          { label: '3 - 5 menit', min: '3:00', max: '5:00' },
+                          { label: '> 5 menit', min: '5:00', max: '' }
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              setScanDurationMin(preset.min);
+                              setScanDurationMax(preset.max);
+                            }}
+                            className="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-neutral-300 text-[11px] cursor-pointer"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-neutral-500">
+                        Bebas atur berapa saja (detik atau format <code className="text-neutral-300">mm:ss</code> / <code className="text-neutral-300">hh:mm:ss</code>). Kosongkan salah satu jika hanya ingin batas minimal atau maksimal.
+                      </p>
+                    </div>
+                  )}
+                </div>
+            )}
+
             {subTab === 'scan' && (
-              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/[0.06]">
-                <label className="text-[11px] text-neutral-400">Speed (Opsional):</label>
-                <select
-                  value={scanSpeedValue}
-                  onChange={(e) => setScanSpeedValue(e.target.value)}
-                  className="music-input rounded-xl px-3 py-1 text-xs text-neutral-200"
-                >
-                  <option value="" className="bg-[#181922]">Normal (tanpa speed)</option>
-                  <option value="0.8" className="bg-[#181922]">Bypass 25% (speed = 0.8)</option>
-                  <option value="0.667" className="bg-[#181922]">Bypass 50% (speed = 0.667)</option>
-                </select>
-              </div>
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.06]">
+                  <label className="text-[11px] text-neutral-400">Speed (Opsional):</label>
+                  <select
+                    value={scanSpeedValue}
+                    onChange={(e) => setScanSpeedValue(e.target.value)}
+                    className="music-input rounded-xl px-3 py-1 text-xs text-neutral-200"
+                  >
+                    <option value="" className="bg-[#181922]">Normal (tanpa speed)</option>
+                    <option value="0.8" className="bg-[#181922]">Bypass 25% (speed = 0.8)</option>
+                    <option value="0.667" className="bg-[#181922]">Bypass 50% (speed = 0.667)</option>
+                  </select>
+                </div>
             )}
           </div>
 
@@ -1196,8 +1441,12 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                 <button
                   type="button"
                   onClick={() => handleArchiveByDate('dateFilter')}
-                  disabled={isArchivingByDate || scanDateMode === 'all'}
-                  title={scanDateMode === 'all' ? 'Pilih filter Tanggal atau Bulan terlebih dahulu' : 'Arsipkan semua asset sesuai filter tanggal/bulan'}
+                  disabled={isArchivingByDate || (scanDateMode === 'all' && scanDurationMode === 'all')}
+                  title={
+                    scanDateMode === 'all' && scanDurationMode === 'all'
+                      ? 'Pilih filter Tanggal/Bulan atau Filter Durasi terlebih dahulu'
+                      : 'Arsipkan semua asset sesuai filter tanggal/bulan/durasi'
+                  }
                   className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
                 >
                   {isArchivingByDate ? (
@@ -1205,7 +1454,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                   ) : (
                     <Archive className="w-3.5 h-3.5" />
                   )}
-                  <span>Archive Sesuai Tanggal/Bulan</span>
+                  <span>Archive Sesuai Filter</span>
                 </button>
 
                 <button

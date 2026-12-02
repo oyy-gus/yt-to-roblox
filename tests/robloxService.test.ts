@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { archiveAssetsByDate, formatAudioJsonEntry, isAssetModerated, matchesScanDateFilter, parseNumericIds } from '../src/server/services/robloxService.js';
+import {
+  archiveAssetsByDate,
+  formatAudioJsonEntry,
+  isAssetModerated,
+  isScanDurationFilterActive,
+  matchesScanDateFilter,
+  matchesScanDurationFilter,
+  parseFfmpegDurationSeconds,
+  parseNumericIds
+} from '../src/server/services/robloxService.js';
 
 test('parseNumericIds parses comma, newline, and space separated IDs and deduplicates', () => {
   const input = '123456, 789012\n345678; 123456\n invalid_id 999000';
@@ -50,13 +59,51 @@ test('formatAudioJsonEntry uses title, sound_id, and optional speed only when no
   assert.equal(formatAudioJsonEntry('Lagu D', '12348', '0.8').speed, 0.8);
 });
 
-test('archiveAssetsByDate requires specific date/month filter when assetIds are omitted', async () => {
+test('archiveAssetsByDate requires specific date/month or duration filter when assetIds are omitted', async () => {
   await assert.rejects(
     () => archiveAssetsByDate({
       apiKey: 'dummy',
       creatorId: '12345',
       dateFilter: { mode: 'all' }
     }),
-    /Pilih mode tanggal atau bulan/
+    /Pilih mode tanggal, bulan, atau filter durasi/
   );
+});
+
+test('matchesScanDurationFilter filters arbitrary min and max durations accurately', () => {
+  assert.equal(isScanDurationFilterActive({ mode: 'all' }), false);
+  assert.equal(isScanDurationFilterActive({ mode: 'range', minSeconds: null, maxSeconds: null }), false);
+  assert.equal(isScanDurationFilterActive({ mode: 'range', minSeconds: 30, maxSeconds: null }), true);
+
+  assert.equal(matchesScanDurationFilter(120, { mode: 'all' }), true);
+  assert.equal(matchesScanDurationFilter(null, { mode: 'all' }), true);
+
+  assert.equal(matchesScanDurationFilter(120, { mode: 'range', minSeconds: 60, maxSeconds: 180 }), true);
+  assert.equal(matchesScanDurationFilter(60, { mode: 'range', minSeconds: 60, maxSeconds: 180 }), true);
+  assert.equal(matchesScanDurationFilter(180, { mode: 'range', minSeconds: 60, maxSeconds: 180 }), true);
+  assert.equal(matchesScanDurationFilter(59, { mode: 'range', minSeconds: 60, maxSeconds: 180 }), false);
+  assert.equal(matchesScanDurationFilter(181, { mode: 'range', minSeconds: 60, maxSeconds: 180 }), false);
+  assert.equal(matchesScanDurationFilter(null, { mode: 'range', minSeconds: 60, maxSeconds: 180 }), false);
+
+  assert.equal(matchesScanDurationFilter(600, { mode: 'range', minSeconds: 300, maxSeconds: null }), true);
+  assert.equal(matchesScanDurationFilter(200, { mode: 'range', minSeconds: 300, maxSeconds: null }), false);
+  assert.equal(matchesScanDurationFilter(45, { mode: 'range', minSeconds: null, maxSeconds: 60 }), true);
+
+  assert.equal(matchesScanDurationFilter(59.9, { mode: 'below', targetSeconds: 60 }), true);
+  assert.equal(matchesScanDurationFilter(60, { mode: 'below', targetSeconds: 60 }), false);
+  assert.equal(matchesScanDurationFilter(61, { mode: 'below', targetSeconds: 60 }), false);
+
+  assert.equal(matchesScanDurationFilter(90.2, { mode: 'exact', targetSeconds: 90 }), true);
+  assert.equal(matchesScanDurationFilter(89.6, { mode: 'exact', targetSeconds: 90 }), true);
+  assert.equal(matchesScanDurationFilter(91, { mode: 'exact', targetSeconds: 90 }), false);
+
+  assert.equal(matchesScanDurationFilter(60.5, { mode: 'above', targetSeconds: 60 }), true);
+  assert.equal(matchesScanDurationFilter(60, { mode: 'above', targetSeconds: 60 }), false);
+  assert.equal(matchesScanDurationFilter(45, { mode: 'above', targetSeconds: 60 }), false);
+});
+
+test('parseFfmpegDurationSeconds parses ffmpeg stderr duration line', () => {
+  const sample = '  Duration: 00:03:25.50, start: 0.000000, bitrate: 192 kb/s';
+  assert.equal(parseFfmpegDurationSeconds(sample), 205.5);
+  assert.equal(parseFfmpegDurationSeconds('no duration here'), null);
 });

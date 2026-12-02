@@ -5,7 +5,7 @@ import type { Response } from 'express';
 import { TempStorageManager } from '../storage/tempManager.js';
 import { processAudioTrack, parsePitchSetting } from '../utils/ffmpegHelper.js';
 import { ZipExportService } from '../services/zipService.js';
-import { archiveAsset, grantAssetPermissions, isAssetModerated, parseNumericIds, uploadAudioAsset } from '../services/robloxService.js';
+import { uploadAudioAsset } from '../services/robloxService.js';
 import { isUnavailableYouTubeTrack } from '../providers/youtubeProvider.js';
 import type { Job, JobData, TrackItem } from '../types/index.js';
 
@@ -327,44 +327,6 @@ export class JobQueue extends EventEmitter {
           track.robloxAssetId = uploadResult.assetId;
           track.robloxAssetUrl = uploadResult.assetUrl;
           track.robloxModeration = uploadResult.moderationState;
-
-          const moderated = isAssetModerated(uploadResult.moderationState);
-          if (moderated && job.robloxConfig?.autoArchiveModerated) {
-            track.progressPct = 90;
-            this.broadcastJobEvent(job, { event: 'track_progress', trackId: track.id, message: 'Asset terkena moderasi, mengarsipkan otomatis...' });
-            const archiveRes = await archiveAsset({
-              apiKey: job.robloxConfig?.apiKey,
-              accessToken: job.robloxConfig?.accessToken,
-              assetId: uploadResult.assetId
-            });
-            track.robloxArchived = archiveRes.success;
-            track.robloxArchiveError = archiveRes.error || null;
-          }
-
-          const autoPerm = job.robloxConfig?.autoPermission;
-          const targetIds = autoPerm?.enabled ? parseNumericIds(autoPerm.targetIds) : [];
-          if (autoPerm?.enabled && targetIds.length > 0 && !track.robloxArchived) {
-            track.progressPct = 90;
-            this.broadcastJobEvent(job, { event: 'track_progress', trackId: track.id, message: 'Memberikan auto-permission Roblox...' });
-            try {
-              track.robloxPermissions = await grantAssetPermissions({
-                apiKey: job.robloxConfig?.apiKey,
-                accessToken: job.robloxConfig?.accessToken,
-                assetIds: [uploadResult.assetId],
-                subjectType: autoPerm.subjectType || 'Universe',
-                targetIds,
-                action: autoPerm.action || 'Use'
-              });
-            } catch (permErr: any) {
-              track.robloxPermissions = targetIds.map(targetId => ({
-                assetId: uploadResult.assetId,
-                targetType: autoPerm.subjectType || 'Universe',
-                targetId,
-                success: false,
-                error: permErr?.message || 'Gagal memberikan permission otomatis'
-              }));
-            }
-          }
 
           try {
             await fs.unlink(outputPath);

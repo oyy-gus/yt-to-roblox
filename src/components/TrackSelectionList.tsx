@@ -238,7 +238,7 @@ export default function TrackSelectionList({
         <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 p-3.5 flex items-center gap-3 text-xs text-amber-300">
           <CloudUpload className="w-4 h-4 shrink-0 text-amber-400" />
           <p className="flex-1">
-            <strong>Filter Durasi Roblox Aktif:</strong> Batas durasi audio Roblox Open Cloud adalah 7 menit (420 detik). Lagu di atas 7 menit otomatis dikecualikan.
+            <strong>Filter Durasi Aktif:</strong> Hanya menampilkan lagu berdurasi 1 menit 40 detik – 7 menit (100 – 420 detik). Lagu di bawah 1:40 atau di atas 7:00 otomatis dikecualikan.
           </p>
         </div>
       )}

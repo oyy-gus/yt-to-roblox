@@ -1,6 +1,9 @@
 import fs from 'fs/promises';
 import fsSync from 'fs';
+import os from 'os';
 import path from 'path';
+import { spawn } from 'child_process';
+import ffmpegStatic from 'ffmpeg-static';
 import { PermissionGrantResult, PermissionSubjectType, RobloxConfig, RobloxUploadResult } from '../types/index.js';
 
 const ROBLOX_ASSETS_API = 'https://apis.roblox.com/assets/v1/assets';
@@ -347,6 +350,7 @@ export interface CreatorAssetItem {
   state?: string;
   createTime?: string;
   assetUrl: string;
+  durationSec?: number | null;
 }
 
 export interface ListCreatorAssetsParams {
@@ -406,7 +410,7 @@ export async function listCreatorAssets({
     }
 
     const rawItems: any[] = Array.isArray(data.data) ? data.data : [];
-    const mappedAssets: CreatorAssetItem[] = rawItems.map(a => {
+    const baseAssets: CreatorAssetItem[] = rawItems.map(a => {
       const assetId = String(a.assetId || '');
       return {
         assetId,
@@ -418,6 +422,12 @@ export async function listCreatorAssets({
         assetUrl: `https://create.roblox.com/dashboard/creations/marketplace/${assetId}/configure`
       };
     });
+
+    const toolboxDurations = await fetchBatchToolboxDurations(baseAssets.map(a => a.assetId));
+    const mappedAssets: CreatorAssetItem[] = baseAssets.map(a => ({
+      ...a,
+      durationSec: toolboxDurations.has(a.assetId) ? toolboxDurations.get(a.assetId)! : null
+    }));
 
     return {
       assets: mappedAssets,
@@ -554,13 +564,17 @@ export async function scanModeratedAssets({
   accessToken,
   creatorId,
   creatorType = 'user',
-  assetType = 'All'
+  assetType = 'All',
+  dateFilter,
+  durationFilter
 }: {
   apiKey?: string;
   accessToken?: string;
   creatorId?: string;
   creatorType?: 'user' | 'group';
   assetType?: string;
+  dateFilter?: ScanDateFilter;
+  durationFilter?: ScanDurationFilter;
 }): Promise<{ moderatedAssets: CreatorAssetItem[]; scannedCount: number; moderatedCount: number }> {
   const authHeaders = buildRobloxAuthHeaders({ apiKey, accessToken });
   if (Object.keys(authHeaders).length === 0) {
@@ -589,11 +603,17 @@ export async function scanModeratedAssets({
     pages++;
   } while (pageToken && pages < 10);
 
+  const dateFilteredAssets = allAssets.filter(asset => matchesScanDateFilter(asset.createTime, dateFilter));
+  const checkDuration = isScanDurationFilterActive(durationFilter);
+  const toolboxDurations = checkDuration
+    ? await fetchBatchToolboxDurations(dateFilteredAssets.map(a => a.assetId))
+    : new Map<string, number>();
+
   const enrichedAssets: CreatorAssetItem[] = [];
   const batchSize = 10;
 
-  for (let i = 0; i < allAssets.length; i += batchSize) {
-    const batch = allAssets.slice(i, i + batchSize);
+  for (let i = 0; i < dateFilteredAssets.length; i += batchSize) {
+    const batch = dateFilteredAssets.slice(i, i + batchSize);
     const resolved = await Promise.all(
       batch.map(async (asset) => {
         let modState = asset.moderationState;
@@ -623,11 +643,17 @@ export async function scanModeratedAssets({
         } catch {
         }
 
+        let durationSec = asset.durationSec ?? (toolboxDurations.has(asset.assetId) ? toolboxDurations.get(asset.assetId)! : null);
+        if (checkDuration && durationSec === null) {
+          durationSec = await fetchRobloxAudioDurationSec(asset.assetId, authHeaders);
+        }
+
         return {
           ...asset,
           displayName,
           moderationState: modState,
-          state
+          state,
+          durationSec
         };
       })
     );
@@ -635,7 +661,10 @@ export async function scanModeratedAssets({
   }
 
   const moderatedAssets = enrichedAssets.filter(
-    a => isAssetModerated(a.moderationState) && String(a.state || '').toLowerCase() !== 'archived'
+    a =>
+      isAssetModerated(a.moderationState) &&
+      String(a.state || '').toLowerCase() !== 'archived' &&
+      (!checkDuration || matchesScanDurationFilter(a.durationSec, durationFilter))
   );
 
   return {
@@ -651,7 +680,9 @@ export async function archiveModeratedAssets({
   creatorId,
   creatorType = 'user',
   assetIds,
-  assetType = 'All'
+  assetType = 'All',
+  dateFilter,
+  durationFilter
 }: {
   apiKey?: string;
   accessToken?: string;
@@ -659,6 +690,8 @@ export async function archiveModeratedAssets({
   creatorType?: 'user' | 'group';
   assetIds?: string | string[];
   assetType?: string;
+  dateFilter?: ScanDateFilter;
+  durationFilter?: ScanDurationFilter;
 }): Promise<{ results: ArchiveAssetResult[]; scannedCount: number; moderatedCount: number }> {
   const explicitIds = parseNumericIds(assetIds);
   const batchSize = 5;
@@ -684,7 +717,9 @@ export async function archiveModeratedAssets({
     accessToken,
     creatorId,
     creatorType,
-    assetType
+    assetType,
+    dateFilter,
+    durationFilter
   });
 
   const results: ArchiveAssetResult[] = [];
@@ -710,7 +745,8 @@ export async function archiveAssetsByDate({
   creatorType = 'user',
   assetType = 'Audio',
   assetIds,
-  dateFilter
+  dateFilter,
+  durationFilter
 }: {
   apiKey?: string;
   accessToken?: string;
@@ -719,7 +755,14 @@ export async function archiveAssetsByDate({
   assetType?: string;
   assetIds?: string | string[];
   dateFilter?: ScanDateFilter;
-}): Promise<{ results: ArchiveAssetResult[]; scannedCount: number; matchedCount: number; skippedDateFilter: number }> {
+  durationFilter?: ScanDurationFilter;
+}): Promise<{
+  results: ArchiveAssetResult[];
+  scannedCount: number;
+  matchedCount: number;
+  skippedDateFilter: number;
+  skippedDurationFilter: number;
+}> {
   const explicitIds = parseNumericIds(assetIds);
   const results: ArchiveAssetResult[] = [];
   const batchSize = 5;
@@ -736,12 +779,16 @@ export async function archiveAssetsByDate({
       results,
       scannedCount: explicitIds.length,
       matchedCount: explicitIds.length,
-      skippedDateFilter: 0
+      skippedDateFilter: 0,
+      skippedDurationFilter: 0
     };
   }
 
-  if (!dateFilter || dateFilter.mode === 'all') {
-    throw new Error('Pilih mode tanggal atau bulan terlebih dahulu untuk mengarsipkan semua asset sesuai tanggal.');
+  const hasDateFilter = Boolean(dateFilter && dateFilter.mode !== 'all');
+  const checkDuration = isScanDurationFilterActive(durationFilter);
+
+  if (!hasDateFilter && !checkDuration) {
+    throw new Error('Pilih mode tanggal, bulan, atau filter durasi terlebih dahulu untuk mengarsipkan asset.');
   }
   if (!creatorId || !creatorId.trim()) {
     throw new Error('Creator ID (User ID atau Group ID) wajib diisi.');
@@ -766,13 +813,42 @@ export async function archiveAssetsByDate({
     pages++;
   } while (pageToken && pages < 20);
 
-  const matchedAssets = allAssets.filter(asset => {
+  const dateMatchedAssets = allAssets.filter(asset => {
     const isAlreadyArchived = String(asset.state || '').toLowerCase() === 'archived';
     if (isAlreadyArchived) return false;
     return matchesScanDateFilter(asset.createTime, dateFilter);
   });
 
-  const skippedDateFilter = allAssets.length - matchedAssets.length;
+  const skippedDateFilter = allAssets.length - dateMatchedAssets.length;
+  let matchedAssets = dateMatchedAssets;
+  let skippedDurationFilter = 0;
+
+  if (checkDuration && dateMatchedAssets.length > 0) {
+    const authHeaders = buildRobloxAuthHeaders({ apiKey, accessToken });
+    const toolboxDurations = await fetchBatchToolboxDurations(dateMatchedAssets.map(a => a.assetId));
+    const durationFiltered: CreatorAssetItem[] = [];
+
+    for (let i = 0; i < dateMatchedAssets.length; i += 10) {
+      const batch = dateMatchedAssets.slice(i, i + 10);
+      const checked = await Promise.all(
+        batch.map(async (asset) => {
+          let dur = asset.durationSec ?? (toolboxDurations.has(asset.assetId) ? toolboxDurations.get(asset.assetId)! : null);
+          if (dur === null) {
+            dur = await fetchRobloxAudioDurationSec(asset.assetId, authHeaders);
+          }
+          return matchesScanDurationFilter(dur, durationFilter) ? asset : null;
+        })
+      );
+      for (const item of checked) {
+        if (item) {
+          durationFiltered.push(item);
+        } else {
+          skippedDurationFilter++;
+        }
+      }
+    }
+    matchedAssets = durationFiltered;
+  }
 
   for (let i = 0; i < matchedAssets.length; i += batchSize) {
     const batch = matchedAssets.slice(i, i + batchSize);
@@ -786,7 +862,8 @@ export async function archiveAssetsByDate({
     results,
     scannedCount: allAssets.length,
     matchedCount: matchedAssets.length,
-    skippedDateFilter
+    skippedDateFilter,
+    skippedDurationFilter
   };
 }
 
@@ -819,6 +896,212 @@ export interface ScanDateFilter {
   date?: string;
   month?: string;
   tzOffsetMinutes?: number;
+}
+
+export type ScanDurationMode = 'all' | 'below' | 'exact' | 'above' | 'range';
+
+export interface ScanDurationFilter {
+  mode: ScanDurationMode;
+  targetSeconds?: number | null;
+  minSeconds?: number | null;
+  maxSeconds?: number | null;
+}
+
+export function isScanDurationFilterActive(durationFilter?: ScanDurationFilter | null): boolean {
+  if (!durationFilter || durationFilter.mode === 'all') {
+    return false;
+  }
+  if (durationFilter.mode === 'below' || durationFilter.mode === 'exact' || durationFilter.mode === 'above') {
+    return typeof durationFilter.targetSeconds === 'number' && Number.isFinite(durationFilter.targetSeconds) && durationFilter.targetSeconds >= 0;
+  }
+  if (durationFilter.mode === 'range') {
+    const hasMin = typeof durationFilter.minSeconds === 'number' && Number.isFinite(durationFilter.minSeconds);
+    const hasMax = typeof durationFilter.maxSeconds === 'number' && Number.isFinite(durationFilter.maxSeconds);
+    return hasMin || hasMax;
+  }
+  return false;
+}
+
+export function matchesScanDurationFilter(
+  durationSec: number | null | undefined,
+  durationFilter?: ScanDurationFilter | null
+): boolean {
+  if (!isScanDurationFilterActive(durationFilter)) {
+    return true;
+  }
+  if (durationSec === null || durationSec === undefined || !Number.isFinite(durationSec) || durationSec < 0) {
+    return false;
+  }
+
+  const mode = durationFilter!.mode;
+  const targetSec = durationFilter?.targetSeconds;
+
+  if (mode === 'below' && typeof targetSec === 'number' && Number.isFinite(targetSec)) {
+    return durationSec < targetSec;
+  }
+  if (mode === 'exact' && typeof targetSec === 'number' && Number.isFinite(targetSec)) {
+    return Math.round(durationSec) === Math.round(targetSec);
+  }
+  if (mode === 'above' && typeof targetSec === 'number' && Number.isFinite(targetSec)) {
+    return durationSec > targetSec;
+  }
+
+  const minSec = durationFilter?.minSeconds;
+  const maxSec = durationFilter?.maxSeconds;
+
+  if (typeof minSec === 'number' && Number.isFinite(minSec) && durationSec < minSec) {
+    return false;
+  }
+  if (typeof maxSec === 'number' && Number.isFinite(maxSec) && durationSec > maxSec) {
+    return false;
+  }
+  return true;
+}
+
+function resolveFfmpegBin(): string {
+  const rootExe = path.join(process.cwd(), 'ffmpeg.exe');
+  if (fsSync.existsSync(rootExe)) return rootExe;
+  const rootBin = path.join(process.cwd(), 'ffmpeg');
+  if (fsSync.existsSync(rootBin)) return rootBin;
+  if (typeof ffmpegStatic === 'string' && fsSync.existsSync(ffmpegStatic)) {
+    return ffmpegStatic;
+  }
+  return 'ffmpeg';
+}
+
+export function parseFfmpegDurationSeconds(stderrOutput: string): number | null {
+  const match = stderrOutput.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/i);
+  if (!match) return null;
+  const hours = parseInt(match[1], 10);
+  const minutes = parseInt(match[2], 10);
+  const seconds = parseFloat(match[3]);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes) || !Number.isFinite(seconds)) {
+    return null;
+  }
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
+async function probeAudioDurationFromFile(filePath: string): Promise<number | null> {
+  const ffmpegBin = resolveFfmpegBin();
+  return new Promise((resolve) => {
+    const child = spawn(ffmpegBin, ['-hide_banner', '-i', filePath], {
+      stdio: ['ignore', 'ignore', 'pipe']
+    });
+    let stderr = '';
+    let settled = false;
+
+    const finish = (val: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+      finish(parseFfmpegDurationSeconds(stderr));
+    }, 10000);
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+
+    child.on('error', () => finish(null));
+    child.on('close', () => finish(parseFfmpegDurationSeconds(stderr)));
+  });
+}
+
+async function fetchBatchToolboxDurations(assetIds: string[]): Promise<Map<string, number>> {
+  const durations = new Map<string, number>();
+  const batchSize = 50;
+
+  for (let i = 0; i < assetIds.length; i += batchSize) {
+    const chunk = assetIds.slice(i, i + batchSize);
+    if (chunk.length === 0) continue;
+    try {
+      const url = `https://apis.roblox.com/toolbox-service/v1/items/details?assetIds=${chunk.join(',')}`;
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok) continue;
+      const json = await res.json().catch(() => null) as any;
+      const items: any[] = Array.isArray(json?.data) ? json.data : [];
+      for (const item of items) {
+        const asset = item?.asset;
+        const id = asset?.id !== undefined && asset?.id !== null ? String(asset.id) : '';
+        const dur = asset?.duration;
+        if (id && typeof dur === 'number' && Number.isFinite(dur) && dur >= 0) {
+          durations.set(id, dur);
+        }
+      }
+    } catch {
+    }
+  }
+
+  return durations;
+}
+
+async function probeAudioDurationViaFetch(
+  downloadUrl: string,
+  headers?: Record<string, string>
+): Promise<number | null> {
+  const tmpFile = path.join(os.tmpdir(), `rbx_audio_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.bin`);
+  try {
+    const res = await fetch(downloadUrl, {
+      method: 'GET',
+      headers
+    });
+    if (!res.ok) return null;
+    const arrayBuf = await res.arrayBuffer();
+    if (!arrayBuf || arrayBuf.byteLength === 0) return null;
+    await fs.writeFile(tmpFile, Buffer.from(arrayBuf));
+    return await probeAudioDurationFromFile(tmpFile);
+  } catch {
+    return null;
+  } finally {
+    await fs.unlink(tmpFile).catch(() => {});
+  }
+}
+
+async function fetchRobloxAudioDurationSec(
+  assetId: string,
+  authHeaders: Record<string, string>
+): Promise<number | null> {
+  const endpoints: Array<{ url: string; headers?: Record<string, string> }> = [];
+  if (Object.keys(authHeaders).length > 0) {
+    endpoints.push({
+      url: `https://apis.roblox.com/asset-delivery-api/v1/assetId/${assetId}`,
+      headers: { ...authHeaders, Accept: 'application/json' }
+    });
+  }
+  endpoints.push({
+    url: `https://assetdelivery.roblox.com/v1/assetId/${assetId}`,
+    headers: { Accept: 'application/json' }
+  });
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint.url, {
+        method: 'GET',
+        headers: endpoint.headers
+      });
+      if (!res.ok) continue;
+      const data = await res.json().catch(() => null) as any;
+      if (data?.location && typeof data.location === 'string') {
+        const probed = await probeAudioDurationViaFetch(data.location);
+        if (probed !== null) {
+          return probed;
+        }
+      }
+    } catch {
+    }
+  }
+
+  return probeAudioDurationViaFetch(
+    `https://assetdelivery.roblox.com/v1/asset/?id=${assetId}`,
+    Object.keys(authHeaders).length > 0 ? authHeaders : undefined
+  );
 }
 
 export function matchesScanDateFilter(createTime?: string, dateFilter?: ScanDateFilter): boolean {
@@ -861,6 +1144,7 @@ export async function scanCreatorAudioAssets({
   creatorId,
   creatorType = 'user',
   dateFilter,
+  durationFilter,
   speed
 }: {
   apiKey?: string;
@@ -868,8 +1152,15 @@ export async function scanCreatorAudioAssets({
   creatorId: string;
   creatorType?: 'user' | 'group';
   dateFilter?: ScanDateFilter;
+  durationFilter?: ScanDurationFilter;
   speed?: number | string | null;
-}): Promise<{ audios: ScannedAudioEntry[]; totalScanned: number; skippedModerated: number; skippedDateFilter: number }> {
+}): Promise<{
+  audios: ScannedAudioEntry[];
+  totalScanned: number;
+  skippedModerated: number;
+  skippedDateFilter: number;
+  skippedDurationFilter: number;
+}> {
   if (!creatorId || !creatorId.trim()) {
     throw new Error('Creator ID (User ID atau Group ID) wajib diisi untuk scan audio.');
   }
@@ -895,6 +1186,7 @@ export async function scanCreatorAudioAssets({
 
   let skippedModerated = 0;
   let skippedDateFilter = 0;
+  let skippedDurationFilter = 0;
   const dateMatchedAssets: CreatorAssetItem[] = [];
 
   for (const asset of allAudioAssets) {
@@ -905,14 +1197,18 @@ export async function scanCreatorAudioAssets({
     dateMatchedAssets.push(asset);
   }
 
+  const checkDuration = isScanDurationFilterActive(durationFilter);
   const authHeaders = buildRobloxAuthHeaders({ apiKey, accessToken });
+  const toolboxDurations = checkDuration
+    ? await fetchBatchToolboxDurations(dateMatchedAssets.map(a => a.assetId))
+    : new Map<string, number>();
   const audios: ScannedAudioEntry[] = [];
   const batchSize = 10;
 
   for (let i = 0; i < dateMatchedAssets.length; i += batchSize) {
     const batch = dateMatchedAssets.slice(i, i + batchSize);
     const checked = await Promise.all(
-      batch.map(async (asset) => {
+      batch.map(async (asset): Promise<{ status: 'ok'; entry: ScannedAudioEntry } | { status: 'moderated' | 'duration' }> => {
         let modState = asset.moderationState;
         let state = asset.state || 'Active';
         let name = asset.displayName;
@@ -944,17 +1240,30 @@ export async function scanCreatorAudioAssets({
 
         const isArchived = String(state || '').toLowerCase() === 'archived';
         if (isAssetModerated(modState) || isArchived) {
-          return null;
+          return { status: 'moderated' };
         }
-        return formatAudioJsonEntry(name, asset.assetId, speed);
+
+        if (checkDuration) {
+          const cachedDuration = toolboxDurations.get(asset.assetId);
+          const durationSec = cachedDuration !== undefined
+            ? cachedDuration
+            : await fetchRobloxAudioDurationSec(asset.assetId, authHeaders);
+          if (!matchesScanDurationFilter(durationSec, durationFilter)) {
+            return { status: 'duration' };
+          }
+        }
+
+        return { status: 'ok', entry: formatAudioJsonEntry(name, asset.assetId, speed) };
       })
     );
 
-    for (const entry of checked) {
-      if (entry === null) {
+    for (const item of checked) {
+      if (item.status === 'moderated') {
         skippedModerated++;
-      } else {
-        audios.push(entry);
+      } else if (item.status === 'duration') {
+        skippedDurationFilter++;
+      } else if (item.status === 'ok') {
+        audios.push(item.entry);
       }
     }
   }
@@ -963,6 +1272,7 @@ export async function scanCreatorAudioAssets({
     audios,
     totalScanned: allAudioAssets.length,
     skippedModerated,
-    skippedDateFilter
+    skippedDateFilter,
+    skippedDurationFilter
   };
 }
