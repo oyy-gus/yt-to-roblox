@@ -203,8 +203,8 @@ export default function UrlInputPanel({
                 className="w-full music-input rounded-xl px-3.5 py-2.5 text-xs text-neutral-200 cursor-pointer"
               >
                 <option value="0" className="bg-[#181922]">Normal (PlaybackSpeed = 1)</option>
-                <option value="speed_1.25" className="bg-[#181922]">Bypass 25% (PlaybackSpeed = 0.8)</option>
-                <option value="speed_1.50" className="bg-[#181922]">Bypass 50% (PlaybackSpeed = 0.667)</option>
+                <option value="speed:1.25" className="bg-[#181922]">Bypass 25% (PlaybackSpeed = 0.8)</option>
+                <option value="speed:1.50" className="bg-[#181922]">Bypass 50% (PlaybackSpeed = 0.667)</option>
               </select>
             </div>
           </div>

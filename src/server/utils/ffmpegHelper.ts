@@ -245,8 +245,8 @@ export function parsePitchSetting(pitch: string | number | undefined | null): Pa
 
   const str = String(pitch).trim();
 
-  if (str.startsWith('speed:')) {
-    const factor = parseFloat(str.replace('speed:', '')) || 1.0;
+  if (str.startsWith('speed:') || str.startsWith('speed_')) {
+    const factor = parseFloat(str.replace(/^speed[:_]/, '')) || 1.0;
     if (Math.abs(factor - 1.0) < 0.001) {
       return { hasModification: false, filter: null, robloxType: null, robloxValue: null, robloxCode: null, label: 'Normal' };
     }
