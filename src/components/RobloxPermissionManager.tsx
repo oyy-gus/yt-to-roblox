@@ -865,6 +865,24 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
             </button>
           </div>
 
+          <div className="rounded-xl px-3.5 py-2.5 border border-white/[0.08] bg-white/[0.03] text-xs text-neutral-300 leading-relaxed">
+            {subTab === 'scan' && (
+              <p>
+                <strong className="text-emerald-300">Scan Audio:</strong> Memindai daftar audio <strong className="text-white">aktif yang bisa diputar</strong> di akun/grup Roblox untuk diekspor ke JSON. Audio yang terkena <strong className="text-white">moderasi</strong> maupun yang sudah <strong className="text-white">archived</strong> otomatis dilewati.
+              </p>
+            )}
+            {subTab === 'moderate' && (
+              <p>
+                <strong className="text-rose-300">Moderasi &amp; Archive:</strong> <strong className="text-white">Scan Asset Moderated</strong> mencari asset yang terkena moderasi dan <strong className="text-white">belum diarsipkan</strong> (asset yang sudah <code className="text-neutral-200">Archived</code> dilewati). <strong className="text-white">Auto-Archive Langsung</strong> langsung mengarsipkan asset moderated, sedangkan <strong className="text-white">Archive Sesuai Filter</strong> mengarsipkan semua asset yang cocok dengan filter tanggal/durasi.
+              </p>
+            )}
+            {subTab === 'permission' && (
+              <p>
+                <strong className="text-amber-300">Permission &amp; Asset:</strong> Muat asset dari akun/grup atau tempel Asset ID manual untuk memberi, mengecek, dan mencabut izin akses (<strong className="text-white">Universe / User / Group</strong>), atau mengarsipkan asset yang dipilih.
+              </p>
+            )}
+          </div>
+
           {subTab === 'permission' && (
             <>
           <div className="flex flex-wrap items-center justify-between gap-2">
