@@ -206,6 +206,9 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
     const parsedMax = parseDurationInput(scanDurationMax);
 
     return assets.filter((a) => {
+      if (String(a.state || '').toLowerCase() === 'archived') {
+        return false;
+      }
       const matchesType =
         tFilter === 'all' ||
         (tFilter === 'image' && ['image', 'decal'].includes(a.assetType.toLowerCase())) ||
@@ -322,6 +325,11 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
     } finally {
       setIsLoadingAssets(false);
     }
+  };
+
+  const isAssetModeratedItem = (asset: CreatorAssetItem): boolean => {
+    const mod = (asset.moderationState || '').toUpperCase();
+    return mod.includes('REJECTED') || mod.includes('MODERATED');
   };
 
   const toggleAssetSelection = (assetId: string) => {
@@ -969,7 +977,13 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
-                        onClick={() => setSelectedAssetIds(filteredAssets.map(a => a.assetId))}
+                        onClick={() =>
+                          setSelectedAssetIds(
+                            filteredAssets
+                              .filter(a => !isAssetModeratedItem(a))
+                              .map(a => a.assetId)
+                          )
+                        }
                         className="text-[#1ed760] hover:underline font-medium"
                       >
                         Pilih Semua
