@@ -328,6 +328,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
   };
 
   const isAssetModeratedItem = (asset: CreatorAssetItem): boolean => {
+    if (asset.playable === true) return false;
     const mod = (asset.moderationState || '').toUpperCase();
     return mod.includes('REJECTED') || mod.includes('MODERATED');
   };
