@@ -299,6 +299,15 @@ export default function Home() {
     }
   };
 
+  const handleResumeJob = async () => {
+    if (!activeJob) return;
+    try {
+      await fetch(`${getNormalizedApiUrl()}/jobs/${activeJob.id}/resume`, { method: 'POST' });
+    } catch (e) {
+      console.error('Resume error:', e);
+    }
+  };
+
   return (
     <div className={`min-h-screen flex flex-col text-white font-sans antialiased selection:bg-[#1ed760] selection:text-black relative ${previewTrack ? 'pb-36 sm:pb-24' : ''}`}>
       <Navbar />
@@ -414,6 +423,7 @@ export default function Home() {
               <JobProgressCard
                 job={activeJob}
                 onCancelJob={handleCancelJob}
+                onResumeJob={handleResumeJob}
               />
             )}
           </div>

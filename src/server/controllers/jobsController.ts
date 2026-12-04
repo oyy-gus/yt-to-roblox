@@ -125,6 +125,17 @@ export function cancelJobHandler(req: Request, res: Response): any {
   return res.json({ success: true, message: 'Job successfully cancelled' });
 }
 
+export function resumeJobHandler(req: Request, res: Response): any {
+  const jobId = String(req.params.jobId);
+  const resumed = jobQueue.resumeJob(jobId, false);
+
+  if (!resumed) {
+    return res.status(400).json({ success: false, error: 'Job is not paused or does not exist' });
+  }
+
+  return res.json({ success: true, message: 'Job successfully resumed' });
+}
+
 export function sseJobEventsHandler(req: Request, res: Response): any {
   const jobId = String(req.params.jobId);
 

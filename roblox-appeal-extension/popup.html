@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roblox Audio Auto-Appeal</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div>
+        <h1>Roblox Auto-Appeal</h1>
+        <p class="subtitle">Banding massal otomatis sesuai Reason</p>
+      </div>
+      <span id="statusBadge" class="badge badge-idle">Siap</span>
+    </header>
+
+    <div id="notOnPageWarning" class="warning-box hidden">
+      <p>Buka halaman <strong>Violations &amp; Appeals</strong> Roblox terlebih dahulu.</p>
+      <button id="openAppealsBtn" class="btn btn-secondary">Buka Halaman Appeals</button>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <span class="stat-label">Terkirim</span>
+        <span id="appealedCount" class="stat-value text-green">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Dilewati</span>
+        <span id="skippedCount" class="stat-value text-amber">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Error</span>
+        <span id="errorCount" class="stat-value text-red">0</span>
+      </div>
+    </div>
+
+    <div class="status-box">
+      <div id="statusMessage" class="status-message">Siap dijalankan di halaman Violations &amp; Appeals.</div>
+      <div id="currentInfo" class="current-info hidden">
+        <div><strong>Item:</strong> <span id="currentItem">-</span></div>
+        <div><strong>Reason:</strong> <span id="currentReason">-</span></div>
+      </div>
+    </div>
+
+    <div class="options">
+      <label class="checkbox-row">
+        <input type="checkbox" id="includeOlder" checked />
+        <span>Muat item lama (<em>Load older violations</em>)</span>
+      </label>
+
+      <div class="select-row">
+        <label for="delayMs">Jeda antar banding:</label>
+        <select id="delayMs">
+          <option value="800">Cepat (0.8 detik)</option>
+          <option value="1200" selected>Normal (1.2 detik)</option>
+          <option value="2000">Aman (2.0 detik)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="startBtn" class="btn btn-primary">Mulai Auto-Appeal</button>
+      <button id="stopBtn" class="btn btn-danger hidden">Hentikan</button>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

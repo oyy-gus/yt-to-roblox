@@ -96,6 +96,16 @@ export async function validateRobloxCredentials({ apiKey, accessToken, creatorId
   }
 }
 
+export class RobloxForbiddenError extends Error {
+  readonly statusCode = 403;
+  readonly isForbidden = true;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'RobloxForbiddenError';
+  }
+}
+
 export interface UploadAssetParams {
   filePath: string;
   displayName: string;
@@ -169,6 +179,8 @@ export async function uploadAudioAsset({ filePath, displayName, description = ''
         : 'User not authenticated (Pastikan API Key memiliki izin Assets:Write di Roblox Creator Hub dan IP diizinkan: 0.0.0.0/0)';
     } else if (uploadRes.status === 403 || String(errMsg).toLowerCase().includes('forbidden')) {
       errMsg = 'Forbidden (Akun/API Key tidak memiliki izin menulis aset untuk Creator ID ini)';
+      console.error(`[ROBLOX] Upload failed:`, errMsg);
+      throw new RobloxForbiddenError(`Roblox Upload Gagal: ${errMsg}`);
     }
     console.error(`[ROBLOX] Upload failed:`, errMsg);
     throw new Error(`Roblox Upload Gagal: ${errMsg}`);

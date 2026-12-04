@@ -5,22 +5,44 @@ import type { Response } from 'express';
 import { TempStorageManager } from '../storage/tempManager.js';
 import { processAudioTrack, parsePitchSetting } from '../utils/ffmpegHelper.js';
 import { ZipExportService } from '../services/zipService.js';
-import { uploadAudioAsset } from '../services/robloxService.js';
+import { uploadAudioAsset, validateRobloxCredentials, RobloxForbiddenError } from '../services/robloxService.js';
 import { isUnavailableYouTubeTrack } from '../providers/youtubeProvider.js';
 import type { Job, JobData, TrackItem } from '../types/index.js';
+
+export interface JobQueueDeps {
+  uploadAudioAsset?: typeof uploadAudioAsset;
+  validateRobloxCredentials?: typeof validateRobloxCredentials;
+  processAudioTrack?: typeof processAudioTrack;
+  autoResumeIntervalMs?: number;
+}
+
+interface PauseController {
+  promise: Promise<void>;
+  resolve: () => void;
+  timer: NodeJS.Timeout | null;
+}
 
 export class JobQueue extends EventEmitter {
   private concurrency: number;
   private activeCount: number;
   private waitingQueue: string[];
   private jobs: Map<string, Job>;
+  private pauseControllers: Map<string, PauseController>;
+  private deps: Required<JobQueueDeps>;
 
-  constructor(concurrency = 3) {
+  constructor(concurrency = 3, deps: JobQueueDeps = {}) {
     super();
     this.concurrency = concurrency;
     this.activeCount = 0;
     this.waitingQueue = [];
     this.jobs = new Map<string, Job>();
+    this.pauseControllers = new Map<string, PauseController>();
+    this.deps = {
+      uploadAudioAsset: deps.uploadAudioAsset || uploadAudioAsset,
+      validateRobloxCredentials: deps.validateRobloxCredentials || validateRobloxCredentials,
+      processAudioTrack: deps.processAudioTrack || processAudioTrack,
+      autoResumeIntervalMs: deps.autoResumeIntervalMs ?? 10000
+    };
   }
 
   createJob(jobData: JobData): Job {
@@ -137,6 +159,9 @@ export class JobQueue extends EventEmitter {
       zipFilepath: null,
       zipFilename: null,
       createdAt: new Date().toISOString(),
+      pauseReason: null,
+      pausedAt: null,
+      pauseRetryCount: 0,
       sseClients: new Set<Response>()
     };
 
@@ -155,12 +180,104 @@ export class JobQueue extends EventEmitter {
     const job = this.jobs.get(id);
     if (!job) return false;
 
-    if (['queued', 'active'].includes(job.status)) {
+    if (['queued', 'active', 'paused'].includes(job.status)) {
       job.status = 'cancelled';
+      job.pauseReason = null;
+      job.pausedAt = null;
+      this._releasePauseController(id);
       this.broadcastJobEvent(job, { event: 'cancelled', message: 'Job was cancelled by user' });
       return true;
     }
     return false;
+  }
+
+  resumeJob(id: string, isAuto = false): boolean {
+    const job = this.jobs.get(id);
+    if (!job || job.status !== 'paused') return false;
+
+    job.status = 'active';
+    job.pauseReason = null;
+    job.pausedAt = null;
+    this._releasePauseController(id);
+    this.broadcastJobEvent(job, {
+      event: 'resumed',
+      message: isAuto
+        ? 'Akun Roblox kembali aktif! Melanjutkan proses upload...'
+        : 'Melanjutkan proses upload...'
+    });
+    return true;
+  }
+
+  private _releasePauseController(jobId: string): void {
+    const controller = this.pauseControllers.get(jobId);
+    if (!controller) return;
+    if (controller.timer) {
+      clearInterval(controller.timer);
+      controller.timer = null;
+    }
+    this.pauseControllers.delete(jobId);
+    controller.resolve();
+  }
+
+  private _pauseJobForForbidden(job: Job, reason?: string): void {
+    if (job.status === 'cancelled' || job.status === 'paused') return;
+
+    job.status = 'paused';
+    job.pauseReason =
+      reason ||
+      'Upload dijeda otomatis: Roblox mengembalikan 403 Forbidden (akun kemungkinan terkena moderasi/suspend sementara). Menunggu proses banding selesai...';
+    job.pausedAt = new Date().toISOString();
+    job.pauseRetryCount = (job.pauseRetryCount || 0) + 1;
+
+    let resolveFn!: () => void;
+    const promise = new Promise<void>(resolve => {
+      resolveFn = resolve;
+    });
+
+    const controller: PauseController = {
+      promise,
+      resolve: resolveFn,
+      timer: null
+    };
+
+    let checking = false;
+    controller.timer = setInterval(async () => {
+      if (job.status !== 'paused' || checking) return;
+      if (!job.robloxConfig) {
+        this.resumeJob(job.id, true);
+        return;
+      }
+
+      checking = true;
+      try {
+        const result = await this.deps.validateRobloxCredentials(job.robloxConfig);
+        if (result.isValid && job.status === 'paused') {
+          this.resumeJob(job.id, true);
+        }
+      } catch {
+      } finally {
+        checking = false;
+      }
+    }, this.deps.autoResumeIntervalMs);
+
+    if (typeof controller.timer.unref === 'function') {
+      controller.timer.unref();
+    }
+
+    this.pauseControllers.set(job.id, controller);
+    this.broadcastJobEvent(job, { event: 'paused', message: job.pauseReason });
+  }
+
+  private _isCancelled(job: Job): boolean {
+    return job.status === 'cancelled';
+  }
+
+  private async _waitIfPaused(job: Job): Promise<void> {
+    while (job.status === 'paused') {
+      const controller = this.pauseControllers.get(job.id);
+      if (!controller) break;
+      await controller.promise;
+    }
   }
 
   addSseClient(jobId: string, res: Response): boolean {
@@ -206,6 +323,9 @@ export class JobQueue extends EventEmitter {
       overallProgressPct: job.overallProgressPct,
       hasZip: !!job.zipFilepath,
       targetAction: job.targetAction || 'download',
+      pauseReason: job.pauseReason || null,
+      pausedAt: job.pausedAt || null,
+      pauseRetryCount: job.pauseRetryCount || 0,
       tracks: job.tracks.map(t => ({
         id: t.id,
         originalTitle: t.originalTitle,
@@ -268,7 +388,7 @@ export class JobQueue extends EventEmitter {
   private async _processJob(job: Job): Promise<void> {
     const jobDir = await TempStorageManager.createJobDir(job.id);
     const trackConcurrency = Math.min(3, Math.max(1, job.tracks.length));
-    let nextIndex = 0;
+    const pendingTracks: TrackItem[] = [...job.tracks];
 
     const processOneTrack = async (track: TrackItem): Promise<void> => {
       if (job.status === 'cancelled') return;
@@ -283,39 +403,44 @@ export class JobQueue extends EventEmitter {
         return;
       }
       track.status = 'processing';
-      track.progressPct = 25;
+      track.progressPct = track.filepath ? 60 : 25;
       this.broadcastJobEvent(job, { event: 'track_progress', trackId: track.id });
 
       try {
         const targetFilename = track.filename;
-        const outputPath = path.join(jobDir, targetFilename);
+        const outputPath = track.filepath || path.join(jobDir, targetFilename);
 
-        await processAudioTrack({
-          url: track.url,
-          inputPath: null,
-          outputPath,
-          format: job.format,
-          quality: job.quality,
-          pitch: track.pitch !== undefined ? track.pitch : (job.pitch || 0),
-          metadata: {
-            title: track.cleanedTitle,
-            artist: track.artist,
-            composer: track.composer,
-            album: track.album || job.title,
-            year: track.year,
-            genre: track.genre,
-            trackNumber: track.trackNumber,
-            thumbnailUrl: track.thumbnail
-          }
-        });
+        if (!track.filepath) {
+          await this.deps.processAudioTrack({
+            url: track.url,
+            inputPath: null,
+            outputPath,
+            format: job.format,
+            quality: job.quality,
+            pitch: track.pitch !== undefined ? track.pitch : (job.pitch || 0),
+            metadata: {
+              title: track.cleanedTitle,
+              artist: track.artist,
+              composer: track.composer,
+              album: track.album || job.title,
+              year: track.year,
+              genre: track.genre,
+              trackNumber: track.trackNumber,
+              thumbnailUrl: track.thumbnail
+            }
+          });
 
-        track.filepath = outputPath;
+          track.filepath = outputPath;
+        }
 
         if (job.targetAction === 'roblox') {
+          await this._waitIfPaused(job);
+          if (this._isCancelled(job)) return;
+
           track.progressPct = 75;
           this.broadcastJobEvent(job, { event: 'track_progress', trackId: track.id, message: 'Mengunggah ke Roblox Open Cloud...' });
 
-          const uploadResult = await uploadAudioAsset({
+          const uploadResult = await this.deps.uploadAudioAsset({
             filePath: outputPath,
             displayName: track.cleanedTitle,
             description: '',
@@ -340,6 +465,22 @@ export class JobQueue extends EventEmitter {
         track.progressPct = 100;
         job.completedTracks++;
       } catch (err: any) {
+        const isForbidden =
+          err instanceof RobloxForbiddenError ||
+          Boolean(err?.isForbidden) ||
+          err?.statusCode === 403 ||
+          String(err?.message || '').toLowerCase().includes('forbidden (akun/api key');
+
+        if (isForbidden && job.targetAction === 'roblox') {
+          track.status = 'pending';
+          track.progressPct = 50;
+          track.error = null;
+          pendingTracks.unshift(track);
+          this._pauseJobForForbidden(job);
+          this.broadcastJobEvent(job, { event: 'track_progress', trackId: track.id });
+          return;
+        }
+
         track.status = 'failed';
         track.error = err.message;
         job.failedTracks++;
@@ -350,14 +491,17 @@ export class JobQueue extends EventEmitter {
     };
 
     const workers = Array.from({ length: trackConcurrency }, async () => {
-      while (job.status !== 'cancelled') {
-        const idx = nextIndex++;
-        if (idx >= job.tracks.length) break;
-        await processOneTrack(job.tracks[idx]);
+      while (!this._isCancelled(job)) {
+        await this._waitIfPaused(job);
+        if (this._isCancelled(job)) break;
+        const track = pendingTracks.shift();
+        if (!track) break;
+        await processOneTrack(track);
       }
     });
 
     await Promise.all(workers);
+    this._releasePauseController(job.id);
 
     if (job.status === 'cancelled') return;
 

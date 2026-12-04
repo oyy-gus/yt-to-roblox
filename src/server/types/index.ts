@@ -2,7 +2,7 @@ export type CleanerMode = 'Default' | 'Standard' | 'Advanced' | 'Custom';
 export type AudioFormat = 'mp3' | 'original';
 export type AudioQuality = 'best' | '320' | '256' | '192' | '128';
 export type TargetAction = 'download' | 'roblox';
-export type JobStatus = 'queued' | 'active' | 'completed' | 'cancelled' | 'failed';
+export type JobStatus = 'queued' | 'active' | 'paused' | 'completed' | 'cancelled' | 'failed';
 export type TrackStatus = 'pending' | 'cleaning' | 'processing' | 'completed' | 'failed';
 
 export type PermissionSubjectType = 'Universe' | 'User' | 'Group';
@@ -176,6 +176,9 @@ export interface Job {
   zipFilepath: string | null;
   zipFilename: string | null;
   createdAt: string;
+  pauseReason?: string | null;
+  pausedAt?: string | null;
+  pauseRetryCount?: number;
   error?: string;
   sseClients: Set<any>;
 }

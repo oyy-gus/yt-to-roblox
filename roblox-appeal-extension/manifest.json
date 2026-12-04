@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Roblox Audio Auto-Appeal",
+  "version": "1.0.0",
+  "description": "Otomatis membaca Reason dan mengirim banding untuk audio yang dimoderasi di halaman Roblox Violations & Appeals.",
+  "permissions": ["activeTab", "storage"],
+  "host_permissions": ["https://www.roblox.com/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Roblox Audio Auto-Appeal"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.roblox.com/report-appeals*"],
+      "js": ["appealMessages.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

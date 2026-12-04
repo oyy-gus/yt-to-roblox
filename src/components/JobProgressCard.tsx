@@ -1,16 +1,17 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Loader2, CheckCircle2, XCircle, Ban, Copy, Check, ExternalLink, CloudUpload, FileJson, Download } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, Ban, Copy, Check, ExternalLink, CloudUpload, FileJson, Download, PauseCircle, PlayCircle, AlertTriangle } from 'lucide-react';
 import { formatAudioExportList } from '../utils/audioExportFormatter';
 import type { JobProgressData } from '../types/index.js';
 
 interface JobProgressCardProps {
   job: JobProgressData | null;
   onCancelJob: () => void;
+  onResumeJob?: () => void;
 }
 
-export default function JobProgressCard({ job, onCancelJob }: JobProgressCardProps) {
+export default function JobProgressCard({ job, onCancelJob, onResumeJob }: JobProgressCardProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   if (!job) return null;
@@ -31,11 +32,19 @@ export default function JobProgressCard({ job, onCancelJob }: JobProgressCardPro
                 ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-400'
                 : job.status === 'active'
                   ? 'bg-[#1ed760]/15 border border-[#1ed760]/30 text-emerald-300 animate-pulse'
-                  : job.status === 'cancelled'
-                    ? 'bg-amber-500/15 border border-amber-500/30 text-amber-400'
-                    : 'bg-rose-500/15 border border-rose-500/30 text-rose-400'
+                  : job.status === 'paused'
+                    ? 'bg-amber-500/15 border border-amber-500/30 text-amber-300 animate-pulse'
+                    : job.status === 'cancelled'
+                      ? 'bg-amber-500/15 border border-amber-500/30 text-amber-400'
+                      : 'bg-rose-500/15 border border-rose-500/30 text-rose-400'
               }`}>
-              {job.status === 'completed' ? 'Selesai' : job.status === 'active' ? 'Memproses' : job.status}
+              {job.status === 'completed'
+                ? 'Selesai'
+                : job.status === 'active'
+                  ? 'Memproses'
+                  : job.status === 'paused'
+                    ? 'Dijeda (Menunggu Banding)'
+                    : job.status}
             </span>
           </div>
           <p className="text-xs text-neutral-400 mt-1">
@@ -68,6 +77,33 @@ export default function JobProgressCard({ job, onCancelJob }: JobProgressCardPro
         </div>
       </div>
 
+      {job.status === 'paused' && (
+        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold text-amber-300">
+                Upload Dijeda Otomatis (Menunggu Banding Roblox)
+              </p>
+              <p className="text-amber-200/80 leading-relaxed">
+                {job.pauseReason || 'Roblox mengembalikan 403 Forbidden (akun kemungkinan terkena moderasi/suspend sementara).'}
+                {' '}Sistem mengecek status akun setiap 10 detik dan akan otomatis melanjutkan upload setelah banding selesai.
+              </p>
+            </div>
+          </div>
+          {onResumeJob && (
+            <button
+              type="button"
+              onClick={onResumeJob}
+              className="btn-glass px-3.5 py-2 text-xs text-amber-200 hover:text-white border-amber-500/40 bg-amber-500/20 hover:bg-amber-500/30 flex items-center gap-1.5 font-semibold shrink-0 self-start sm:self-center cursor-pointer"
+            >
+              <PlayCircle className="w-3.5 h-3.5" />
+              <span>Coba Lanjutkan</span>
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
         {job.tracks.map((track, idx) => (
           <div
@@ -82,7 +118,11 @@ export default function JobProgressCard({ job, onCancelJob }: JobProgressCardPro
                 <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
               )}
               {['pending', 'cleaning', 'processing'].includes(track.status || '') && (
-                <Loader2 className="w-4 h-4 text-[#1ed760] animate-spin shrink-0" />
+                job.status === 'paused' ? (
+                  <PauseCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                ) : (
+                  <Loader2 className="w-4 h-4 text-[#1ed760] animate-spin shrink-0" />
+                )
               )}
 
               <div className="min-w-0 flex-1 space-y-0.5">
