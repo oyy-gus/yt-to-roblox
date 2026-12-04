@@ -14,14 +14,96 @@ const VALID_SUBJECT_TYPES: PermissionSubjectType[] = ['Universe', 'User', 'Group
 const CACHE_MAX_SIZE = 2000;
 const DURATION_CACHE_TTL_MS = 10 * 60 * 1000;
 const PLAYABLE_CACHE_TTL_MS = 5 * 60 * 1000;
+const ASSET_DETAIL_CACHE_TTL_MS = 60 * 1000;
 
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
 }
 
+interface RobloxAssetDetailSnapshot {
+  moderationState?: string;
+  state?: string;
+  displayName?: string;
+  revisionId?: string;
+  updatedTime?: string;
+}
+
 const audioDurationCache = new Map<string, CacheEntry<number>>();
 const assetPlayableCache = new Map<string, CacheEntry<boolean>>();
+const assetDetailCache = new Map<string, CacheEntry<RobloxAssetDetailSnapshot>>();
+
+async function fetchWithRetry(
+  url: string,
+  options: RequestInit = {},
+  maxRetries = 4
+): Promise<Response> {
+  let lastRes: Response | null = null;
+  let lastErr: any = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: options.signal || AbortSignal.timeout(8000)
+      });
+      if (res.status !== 429 && res.status < 500) {
+        return res;
+      }
+      lastRes = res;
+      if (attempt < maxRetries) {
+        const retryAfterRaw = res.headers.get('retry-after');
+        const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : NaN;
+        const waitMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000, 6000)
+          : Math.min(600 * Math.pow(2, attempt), 5000);
+        await new Promise(r => setTimeout(r, waitMs));
+      }
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxRetries) {
+        await new Promise(r => setTimeout(r, Math.min(500 * Math.pow(2, attempt), 4000)));
+      }
+    }
+  }
+
+  if (lastRes) return lastRes;
+  throw lastErr || new Error('Request failed');
+}
+
+async function fetchRobloxAssetDetail(
+  assetId: string,
+  authHeaders: Record<string, string>
+): Promise<RobloxAssetDetailSnapshot | null> {
+  if (Object.keys(authHeaders).length === 0) return null;
+  const cached = getCachedValue(assetDetailCache, assetId);
+  if (cached !== undefined) return cached;
+
+  try {
+    const res = await fetchWithRetry(`${ROBLOX_ASSETS_API}/${assetId}`, {
+      method: 'GET',
+      headers: authHeaders
+    });
+    if (!res.ok) return null;
+
+    const detail = await res.json().catch(() => null) as any;
+    if (!detail) return null;
+
+    const snapshot: RobloxAssetDetailSnapshot = {
+      moderationState: detail.moderationResult?.moderationState
+        ? String(detail.moderationResult.moderationState)
+        : undefined,
+      state: detail.state ? String(detail.state) : undefined,
+      displayName: detail.displayName ? String(detail.displayName) : undefined,
+      revisionId: detail.revisionId ? String(detail.revisionId) : undefined,
+      updatedTime: detail.revisionCreateTime ? String(detail.revisionCreateTime) : undefined
+    };
+    setCachedValue(assetDetailCache, assetId, snapshot, ASSET_DETAIL_CACHE_TTL_MS);
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
 
 function getCachedValue<T>(cache: Map<string, CacheEntry<T>>, key: string): T | undefined {
   const entry = cache.get(key);
@@ -582,7 +664,7 @@ export async function listCreatorAssets({
 
   const enrichAssetDetails = async (items: CreatorAssetItem[]): Promise<CreatorAssetItem[]> => {
     const out: CreatorAssetItem[] = [];
-    const batchSize = 10;
+    const batchSize = 6;
     for (let i = 0; i < items.length; i += batchSize) {
       const batch = items.slice(i, i + batchSize);
       const resolved = await Promise.all(
@@ -594,29 +676,13 @@ export async function listCreatorAssets({
           let updatedTime = asset.updatedTime;
           let playable: boolean | null | undefined = asset.playable;
 
-          try {
-            let res = await fetch(`${ROBLOX_ASSETS_API}/${asset.assetId}`, {
-              method: 'GET',
-              headers: authHeaders
-            });
-            if (res.status === 429) {
-              await new Promise(r => setTimeout(r, 1000));
-              res = await fetch(`${ROBLOX_ASSETS_API}/${asset.assetId}`, {
-                method: 'GET',
-                headers: authHeaders
-              });
-            }
-            if (res.ok) {
-              const detail = await res.json().catch(() => null) as any;
-              if (detail) {
-                modState = String(detail.moderationResult?.moderationState || modState);
-                state = String(detail.state || state);
-                if (detail.displayName) displayName = String(detail.displayName);
-                if (detail.revisionId) revisionId = String(detail.revisionId);
-                if (detail.revisionCreateTime) updatedTime = String(detail.revisionCreateTime);
-              }
-            }
-          } catch {
+          const detail = await fetchRobloxAssetDetail(asset.assetId, authHeaders);
+          if (detail) {
+            if (detail.moderationState) modState = detail.moderationState;
+            if (detail.state) state = detail.state;
+            if (detail.displayName) displayName = detail.displayName;
+            if (detail.revisionId) revisionId = detail.revisionId;
+            if (detail.updatedTime) updatedTime = detail.updatedTime;
           }
 
           if (asset.assetType.toLowerCase() === 'audio' && isAssetModerated(modState)) {
@@ -635,6 +701,9 @@ export async function listCreatorAssets({
         })
       );
       out.push(...resolved);
+      if (i + batchSize < items.length) {
+        await new Promise(r => setTimeout(r, 60));
+      }
     }
     return out;
   };
@@ -844,29 +913,28 @@ export async function isRobloxAudioPlayable(
   });
 
   let sawDefinitiveBlock = false;
+  let hadValidResponse = false;
 
   for (const endpoint of endpoints) {
     try {
-      let res = await fetch(endpoint.url, {
-        method: 'GET',
-        headers: endpoint.headers,
-        signal: AbortSignal.timeout(6000)
-      });
-      if (res.status === 429) {
-        await new Promise(r => setTimeout(r, 1000));
-        res = await fetch(endpoint.url, {
+      const res = await fetchWithRetry(
+        endpoint.url,
+        {
           method: 'GET',
           headers: endpoint.headers,
           signal: AbortSignal.timeout(6000)
-        });
-      }
+        },
+        2
+      );
 
       if (res.status === 403 || res.status === 404 || res.status === 409 || res.status === 410) {
         sawDefinitiveBlock = true;
+        hadValidResponse = true;
         continue;
       }
       if (!res.ok) continue;
 
+      hadValidResponse = true;
       const data = await res.json().catch(() => null) as any;
       if (data?.location && typeof data.location === 'string') {
         const cdnRes = await fetch(data.location, {
@@ -887,9 +955,17 @@ export async function isRobloxAudioPlayable(
     }
   }
 
-  const result = !sawDefinitiveBlock;
-  setCachedValue(assetPlayableCache, assetId, result, PLAYABLE_CACHE_TTL_MS);
-  return result;
+  if (sawDefinitiveBlock) {
+    setCachedValue(assetPlayableCache, assetId, false, PLAYABLE_CACHE_TTL_MS);
+    return false;
+  }
+
+  if (hadValidResponse) {
+    setCachedValue(assetPlayableCache, assetId, true, PLAYABLE_CACHE_TTL_MS);
+    return true;
+  }
+
+  return false;
 }
 
 export interface ArchiveAssetResult {
@@ -935,6 +1011,8 @@ export async function archiveAsset({
       return { assetId: cleanAssetId, success: false, error: errMsg };
     }
 
+    assetDetailCache.delete(cleanAssetId);
+    assetPlayableCache.delete(cleanAssetId);
     console.log(`[ROBLOX] Archived asset ${cleanAssetId}`);
     return { assetId: cleanAssetId, success: true };
   } catch (err: any) {
@@ -994,7 +1072,7 @@ export async function scanModeratedAssets({
   const checkDuration = isScanDurationFilterActive(durationFilter);
 
   const enrichedAssets: CreatorAssetItem[] = [];
-  const batchSize = 10;
+  const batchSize = 6;
 
   for (let i = 0; i < dateFilteredAssets.length; i += batchSize) {
     const batch = dateFilteredAssets.slice(i, i + batchSize);
@@ -1004,27 +1082,11 @@ export async function scanModeratedAssets({
         let state = asset.state || 'Active';
         let displayName = asset.displayName;
 
-        try {
-          let res = await fetch(`${ROBLOX_ASSETS_API}/${asset.assetId}`, {
-            method: 'GET',
-            headers: authHeaders
-          });
-          if (res.status === 429) {
-            await new Promise(r => setTimeout(r, 1000));
-            res = await fetch(`${ROBLOX_ASSETS_API}/${asset.assetId}`, {
-              method: 'GET',
-              headers: authHeaders
-            });
-          }
-          if (res.ok) {
-            const detail = await res.json().catch(() => null) as any;
-            if (detail) {
-              modState = String(detail.moderationResult?.moderationState || modState);
-              state = String(detail.state || state);
-              if (detail.displayName) displayName = String(detail.displayName);
-            }
-          }
-        } catch {
+        const detail = await fetchRobloxAssetDetail(asset.assetId, authHeaders);
+        if (detail) {
+          if (detail.moderationState) modState = detail.moderationState;
+          if (detail.state) state = detail.state;
+          if (detail.displayName) displayName = detail.displayName;
         }
 
         return {
@@ -1643,7 +1705,7 @@ export async function scanCreatorAudioAssets({
     ? await fetchBatchToolboxDurations(dateMatchedAssets.map(a => a.assetId))
     : new Map<string, number>();
   const audios: ScannedAudioEntry[] = [];
-  const batchSize = 10;
+  const batchSize = 6;
 
   for (let i = 0; i < dateMatchedAssets.length; i += batchSize) {
     const batch = dateMatchedAssets.slice(i, i + batchSize);
@@ -1653,29 +1715,11 @@ export async function scanCreatorAudioAssets({
         let state = asset.state || 'Active';
         let name = asset.displayName;
 
-        if (Object.keys(authHeaders).length > 0) {
-          try {
-            let res = await fetch(`${ROBLOX_ASSETS_API}/${asset.assetId}`, {
-              method: 'GET',
-              headers: authHeaders
-            });
-            if (res.status === 429) {
-              await new Promise(r => setTimeout(r, 1000));
-              res = await fetch(`${ROBLOX_ASSETS_API}/${asset.assetId}`, {
-                method: 'GET',
-                headers: authHeaders
-              });
-            }
-            if (res.ok) {
-              const detail = await res.json().catch(() => null) as any;
-              if (detail) {
-                modState = String(detail.moderationResult?.moderationState || modState);
-                state = String(detail.state || state);
-                if (detail.displayName) name = String(detail.displayName);
-              }
-            }
-          } catch {
-          }
+        const detail = await fetchRobloxAssetDetail(asset.assetId, authHeaders);
+        if (detail) {
+          if (detail.moderationState) modState = detail.moderationState;
+          if (detail.state) state = detail.state;
+          if (detail.displayName) name = detail.displayName;
         }
 
         const isArchived = String(state || '').toLowerCase() === 'archived';
