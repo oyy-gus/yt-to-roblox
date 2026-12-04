@@ -51,6 +51,14 @@ Tersedia extension Manifest V3 untuk **Microsoft Edge** dan **Google Chrome** di
 
 ## Instalasi & Menjalankan Aplikasi Web
 
+### Cara Cepat (Windows — 1 Klik)
+Cukup klik 2x file **`start.bat`** di folder root proyek. Script akan otomatis:
+- Mengecek Node.js & menginstal `yt-dlp` jika belum ada
+- Membuat berkas `.env` otomatis jika belum ada
+- Menjalankan `npm install` dan `npm run build` jika belum tersedia
+- Menyalakan server dan membuka `http://localhost:5000` di browser
+
+### Cara Manual
 ### 1. Prasyarat
 - **Node.js 20+**
 - **Python 3** + **`yt-dlp`**:
