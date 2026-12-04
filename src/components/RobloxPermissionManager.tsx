@@ -97,6 +97,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
   };
 
   const [assetTypeFilter, setAssetTypeFilter] = useState<string>('Audio');
+  const [moderationAssetTypeFilter, setModerationAssetTypeFilter] = useState<string>('Audio');
   const [isGranting, setIsGranting] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
   const [isScanningModerated, setIsScanningModerated] = useState(false);
@@ -504,7 +505,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
           accessToken: robloxConfig.accessToken,
           creatorId: robloxConfig.creatorId,
           creatorType: robloxConfig.creatorType || 'user',
-          assetType: assetTypeFilter || 'All',
+          assetType: moderationAssetTypeFilter || 'All',
           dateFilter: {
             mode: scanDateMode,
             date: scanDateMode === 'date' ? scanDateValue : undefined,
@@ -564,7 +565,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
           accessToken: robloxConfig.accessToken,
           creatorId: robloxConfig.creatorId,
           creatorType: robloxConfig.creatorType || 'user',
-          assetType: assetTypeFilter || 'All',
+          assetType: moderationAssetTypeFilter || 'All',
           assetIds: explicitAssetIds && explicitAssetIds.length > 0 ? explicitAssetIds : undefined,
           dateFilter: !explicitAssetIds?.length
             ? {
@@ -676,7 +677,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
       if (scanDateMode === 'month') labelParts.push(`bulan ${scanMonthValue}`);
       if (scanDurationMode !== 'all') labelParts.push(`filter durasi`);
       const label = labelParts.join(' & ');
-      if (typeof window !== 'undefined' && !window.confirm(`Yakin ingin mengarsipkan SEMUA asset ${assetTypeFilter} yang cocok dengan ${label}?`)) {
+      if (typeof window !== 'undefined' && !window.confirm(`Yakin ingin mengarsipkan SEMUA asset ${moderationAssetTypeFilter} yang cocok dengan ${label}?`)) {
         return;
       }
     }
@@ -700,7 +701,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
                 accessToken: robloxConfig.accessToken,
                 creatorId: robloxConfig.creatorId,
                 creatorType: robloxConfig.creatorType || 'user',
-                assetType: assetTypeFilter || 'Audio',
+                assetType: moderationAssetTypeFilter || 'Audio',
                 dateFilter: {
                   mode: scanDateMode,
                   date: scanDateMode === 'date' ? scanDateValue : undefined,
@@ -1154,6 +1155,422 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
             </>
           )}
 
+          <div className="rounded-xl p-4 border border-white/[0.08] bg-black/25 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-neutral-200 font-semibold">
+                <Calendar className="w-4 h-4 text-emerald-400" />
+                <span>
+                  {subTab === 'scan'
+                    ? 'Filter Tanggal & Bulan (Scan Audio)'
+                    : subTab === 'moderate'
+                      ? 'Filter Tanggal & Bulan (Moderasi & Archive)'
+                      : 'Filter Tanggal & Bulan (Muat Asset Akun)'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setScanDateMode('all')}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                    scanDateMode === 'all'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : 'bg-white/[0.04] text-neutral-400 border-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  Semua Tanggal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScanDateMode('date')}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                    scanDateMode === 'date'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : 'bg-white/[0.04] text-neutral-400 border-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  Tanggal, Bulan &amp; Tahun
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScanDateMode('month')}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                    scanDateMode === 'month'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : 'bg-white/[0.04] text-neutral-400 border-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  Bulan &amp; Tahun Sama
+                </button>
+              </div>
+            </div>
+
+            {scanDateMode === 'date' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="date"
+                  value={scanDateValue}
+                  onChange={(e) => setScanDateValue(e.target.value)}
+                  className="music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    const y = now.getFullYear();
+                    const m = String(now.getMonth() + 1).padStart(2, '0');
+                    const d = String(now.getDate()).padStart(2, '0');
+                    setScanDateValue(`${y}-${m}-${d}`);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-neutral-200 text-[11px] font-medium cursor-pointer"
+                >
+                  Tanggal Sama (Hari Ini)
+                </button>
+              </div>
+            )}
+
+            {scanDateMode === 'month' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="month"
+                  value={scanMonthValue}
+                  onChange={(e) => setScanMonthValue(e.target.value)}
+                  className="music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    const y = now.getFullYear();
+                    const m = String(now.getMonth() + 1).padStart(2, '0');
+                    setScanMonthValue(`${y}-${m}`);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-neutral-200 text-[11px] font-medium cursor-pointer"
+                >
+                  Bulan &amp; Tahun Ini
+                </button>
+              </div>
+            )}
+
+            {subTab !== 'permission' && (
+              <div className="space-y-2.5 pt-2.5 border-t border-white/[0.06]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-neutral-200 font-semibold">
+                    <Clock className="w-4 h-4 text-emerald-400" />
+                    <span>Filter Durasi Audio</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { mode: 'all' as const, label: 'Semua Durasi' },
+                      { mode: 'below' as const, label: 'Di Bawah (<)' },
+                      { mode: 'exact' as const, label: 'Sesuai Durasi (=)' },
+                      { mode: 'above' as const, label: 'Di Atas (>)' },
+                      { mode: 'range' as const, label: 'Rentang (Min - Max)' }
+                    ].map((opt) => (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() => setScanDurationMode(opt.mode)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                          scanDurationMode === opt.mode
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : 'bg-white/[0.04] text-neutral-400 border-white/[0.08] hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {(scanDurationMode === 'below' || scanDurationMode === 'exact' || scanDurationMode === 'above') && (
+                  <div className="space-y-2">
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-neutral-400 block">
+                        {scanDurationMode === 'below'
+                          ? 'Scan audio dengan durasi di bawah (detik atau mm:ss)'
+                          : scanDurationMode === 'exact'
+                            ? 'Scan audio dengan durasi tepat/sama dengan (detik atau mm:ss)'
+                            : 'Scan audio dengan durasi di atas (detik atau mm:ss)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={scanDurationTarget}
+                        onChange={(e) => setScanDurationTarget(e.target.value)}
+                        placeholder="Contoh: 90 atau 1:30 (bebas atur berapa saja)"
+                        className="w-full sm:max-w-xs music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-neutral-500 mr-1">Preset cepat:</span>
+                      {[
+                        { label: '30 detik', val: '0:30' },
+                        { label: '1 menit', val: '1:00' },
+                        { label: '2 menit', val: '2:00' },
+                        { label: '3 menit', val: '3:00' },
+                        { label: '5 menit', val: '5:00' }
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => setScanDurationTarget(preset.val)}
+                          className="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-neutral-300 text-[11px] cursor-pointer"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-neutral-500">
+                      {scanDurationMode === 'below'
+                        ? 'Hanya menampilkan audio yang durasinya lebih pendek dari durasi target.'
+                        : scanDurationMode === 'exact'
+                          ? 'Hanya menampilkan audio yang durasinya sama dengan durasi target (pembulatan ke detik terdekat).'
+                          : 'Hanya menampilkan audio yang durasinya lebih panjang dari durasi target.'}
+                    </p>
+                  </div>
+                )}
+
+                {scanDurationMode === 'range' && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-neutral-400 block">
+                          Durasi Minimal (detik atau mm:ss)
+                        </label>
+                        <input
+                          type="text"
+                          value={scanDurationMin}
+                          onChange={(e) => setScanDurationMin(e.target.value)}
+                          placeholder="Contoh: 0 atau 0:30"
+                          className="w-full music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-neutral-400 block">
+                          Durasi Maksimal (detik atau mm:ss)
+                        </label>
+                        <input
+                          type="text"
+                          value={scanDurationMax}
+                          onChange={(e) => setScanDurationMax(e.target.value)}
+                          placeholder="Contoh: 180 atau 3:00 (bebas)"
+                          className="w-full music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-neutral-500 mr-1">Preset cepat:</span>
+                      {[
+                        { label: '< 1 menit', min: '0', max: '1:00' },
+                        { label: '1 - 3 menit', min: '1:00', max: '3:00' },
+                        { label: '3 - 5 menit', min: '3:00', max: '5:00' },
+                        { label: '> 5 menit', min: '5:00', max: '' }
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setScanDurationMin(preset.min);
+                            setScanDurationMax(preset.max);
+                          }}
+                          className="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-neutral-300 text-[11px] cursor-pointer"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-neutral-500">
+                      Bebas atur berapa saja (detik atau format <code className="text-neutral-300">mm:ss</code> / <code className="text-neutral-300">hh:mm:ss</code>). Kosongkan salah satu jika hanya ingin batas minimal atau maksimal.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {subTab === 'moderate' && (
+              <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-white/[0.06]">
+                <label className="text-[11px] text-neutral-400 font-medium">Tipe Asset:</label>
+                <select
+                  value={moderationAssetTypeFilter}
+                  onChange={(e) => setModerationAssetTypeFilter(e.target.value)}
+                  className="music-input rounded-xl px-3 py-1.5 text-xs text-neutral-200"
+                >
+                  <option value="Audio" className="bg-[#181922]">Audio</option>
+                  <option value="All" className="bg-[#181922]">Semua Tipe</option>
+                  <option value="Animation" className="bg-[#181922]">Animation</option>
+                  <option value="Image" className="bg-[#181922]">Image / Decal</option>
+                  <option value="Mesh" className="bg-[#181922]">Mesh / MeshPart</option>
+                  <option value="Model" className="bg-[#181922]">Model</option>
+                  <option value="Video" className="bg-[#181922]">Video</option>
+                </select>
+              </div>
+            )}
+
+            {subTab === 'scan' && (
+              <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-white/[0.06]">
+                <label className="text-[11px] text-neutral-400 font-medium">Speed (Opsional):</label>
+                <select
+                  value={scanSpeedValue}
+                  onChange={(e) => setScanSpeedValue(e.target.value)}
+                  className="music-input rounded-xl px-3 py-1.5 text-xs text-neutral-200"
+                >
+                  <option value="" className="bg-[#181922]">Normal (tanpa speed)</option>
+                  <option value="0.8" className="bg-[#181922]">Bypass 25% (speed = 0.8)</option>
+                  <option value="0.667" className="bg-[#181922]">Bypass 50% (speed = 0.667)</option>
+                </select>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            {subTab === 'scan' && (
+              <button
+                type="button"
+                onClick={handleScanAudioJson}
+                disabled={isScanning}
+                className="px-5 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-black text-xs font-bold flex items-center gap-2 shadow-lg shadow-emerald-500/20 cursor-pointer"
+              >
+                {isScanning ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Scanning Audio...</span>
+                  </>
+                ) : (
+                  <>
+                    <FileJson className="w-3.5 h-3.5" />
+                    <span>Scan Audio (JSON)</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {subTab === 'moderate' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleArchiveByDate('dateFilter')}
+                  disabled={isArchivingByDate || (scanDateMode === 'all' && scanDurationMode === 'all')}
+                  title={
+                    scanDateMode === 'all' && scanDurationMode === 'all'
+                      ? 'Pilih filter Tanggal/Bulan atau Filter Durasi terlebih dahulu'
+                      : 'Arsipkan semua asset sesuai filter tanggal/bulan/durasi'
+                  }
+                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
+                >
+                  {isArchivingByDate ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Archive className="w-3.5 h-3.5" />
+                  )}
+                  <span>Archive Sesuai Filter</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleArchiveModerated()}
+                  disabled={isArchiving}
+                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer"
+                >
+                  {isArchiving ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Memindai &amp; Mengarsipkan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>Auto-Archive Langsung</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleScanModerated}
+                  disabled={isScanningModerated}
+                  className="px-4 py-2.5 rounded-full bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-black text-xs font-bold flex items-center gap-2 cursor-pointer"
+                >
+                  {isScanningModerated ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Memindai Moderated...</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Scan Asset Moderated</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+
+            {subTab === 'permission' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleCheckPermissions(effectiveAssetIds[0])}
+                  disabled={isCheckingPerm || effectiveAssetIds.length === 0}
+                  title="Cek daftar Universe/User/Group yang memiliki permission pada asset pertama yang dipilih"
+                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-amber-300 hover:text-amber-200 border-amber-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
+                >
+                  {isCheckingPerm ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ListChecks className="w-3.5 h-3.5" />
+                  )}
+                  <span>Cek Permission</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleRevokePermissions()}
+                  disabled={isRevoking || effectiveAssetIds.length === 0 || parsedTargetIds.length === 0}
+                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
+                >
+                  {isRevoking ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <XCircle className="w-3.5 h-3.5" />
+                  )}
+                  <span>Cabut Permission ({effectiveAssetIds.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleArchiveByDate('selected')}
+                  disabled={isArchivingByDate || effectiveAssetIds.length === 0}
+                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
+                >
+                  {isArchivingByDate ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Archive className="w-3.5 h-3.5" />
+                  )}
+                  <span>Archive Terpilih ({effectiveAssetIds.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleGrantPermissions}
+                  disabled={isGranting || effectiveAssetIds.length === 0 || parsedTargetIds.length === 0}
+                  className="px-5 py-2.5 rounded-full bg-[#f59e0b] hover:bg-[#d97706] disabled:opacity-45 text-black font-bold text-xs flex items-center gap-2 shadow-lg shadow-[#f59e0b]/25 cursor-pointer"
+                >
+                  {isGranting ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Menerapkan Permission...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Terapkan Permission Sekarang</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+          </div>
+
           {errorMsg && (
             <div className="rounded-xl p-3 border border-rose-500/30 bg-rose-500/10 text-rose-200 text-xs flex items-center gap-2">
               <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
@@ -1312,444 +1729,53 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
             </div>
           )}
 
-          <div className="rounded-xl p-3.5 border border-white/[0.08] bg-black/25 space-y-2.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-neutral-200 font-semibold">
-                <Calendar className="w-4 h-4 text-emerald-400" />
-                <span>Filter Tanggal &amp; Bulan (Scan / Daftar Asset / Archive)</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+          {subTab === 'permission' && inspectedPermissions && (
+            <div className="rounded-xl p-3.5 border border-amber-500/25 bg-black/30 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-amber-300">
+                  Permission Aktif untuk Asset ID {inspectedPermissions.assetId} ({inspectedPermissions.permissions.length})
+                </span>
                 <button
                   type="button"
-                  onClick={() => setScanDateMode('all')}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
-                    scanDateMode === 'all'
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                      : 'bg-white/[0.04] text-neutral-400 border-white/[0.08] hover:text-white'
-                  }`}
+                  onClick={() => setInspectedPermissions(null)}
+                  className="text-[11px] text-neutral-400 hover:text-white cursor-pointer"
                 >
-                  Semua Tanggal
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScanDateMode('date')}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
-                    scanDateMode === 'date'
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                      : 'bg-white/[0.04] text-neutral-400 border-white/[0.08] hover:text-white'
-                  }`}
-                >
-                  Tanggal, Bulan &amp; Tahun
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScanDateMode('month')}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
-                    scanDateMode === 'month'
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                      : 'bg-white/[0.04] text-neutral-400 border-white/[0.08] hover:text-white'
-                  }`}
-                >
-                  Bulan &amp; Tahun Sama
+                  Tutup
                 </button>
               </div>
-            </div>
-
-            {scanDateMode === 'date' && (
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="date"
-                  value={scanDateValue}
-                  onChange={(e) => setScanDateValue(e.target.value)}
-                  className="music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const now = new Date();
-                    const y = now.getFullYear();
-                    const m = String(now.getMonth() + 1).padStart(2, '0');
-                    const d = String(now.getDate()).padStart(2, '0');
-                    setScanDateValue(`${y}-${m}-${d}`);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-neutral-200 text-[11px] font-medium cursor-pointer"
-                >
-                  Tanggal Sama (Hari Ini)
-                </button>
-              </div>
-            )}
-
-            {scanDateMode === 'month' && (
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="month"
-                  value={scanMonthValue}
-                  onChange={(e) => setScanMonthValue(e.target.value)}
-                  className="music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const now = new Date();
-                    const y = now.getFullYear();
-                    const m = String(now.getMonth() + 1).padStart(2, '0');
-                    setScanMonthValue(`${y}-${m}`);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-neutral-200 text-[11px] font-medium cursor-pointer"
-                >
-                  Bulan &amp; Tahun Ini
-                </button>
-              </div>
-            )}
-
-            {subTab !== 'permission' && (
-              <div className="space-y-2.5 pt-2.5 border-t border-white/[0.06]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-neutral-200 font-semibold">
-                    <Clock className="w-4 h-4 text-emerald-400" />
-                    <span>Filter Durasi Audio (Scan / Moderasi &amp; Archive)</span>
-                  </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {[
-                        { mode: 'all' as const, label: 'Semua Durasi' },
-                        { mode: 'below' as const, label: 'Di Bawah (<)' },
-                        { mode: 'exact' as const, label: 'Sesuai Durasi (=)' },
-                        { mode: 'above' as const, label: 'Di Atas (>)' },
-                        { mode: 'range' as const, label: 'Rentang (Min - Max)' }
-                      ].map((opt) => (
-                        <button
-                          key={opt.mode}
-                          type="button"
-                          onClick={() => setScanDurationMode(opt.mode)}
-                          className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
-                            scanDurationMode === opt.mode
-                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                              : 'bg-white/[0.04] text-neutral-400 border-white/[0.08] hover:text-white'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {(scanDurationMode === 'below' || scanDurationMode === 'exact' || scanDurationMode === 'above') && (
-                    <div className="space-y-2">
-                      <div className="space-y-1">
-                        <label className="text-[11px] text-neutral-400 block">
-                          {scanDurationMode === 'below'
-                            ? 'Scan audio dengan durasi di bawah (detik atau mm:ss)'
-                            : scanDurationMode === 'exact'
-                              ? 'Scan audio dengan durasi tepat/sama dengan (detik atau mm:ss)'
-                              : 'Scan audio dengan durasi di atas (detik atau mm:ss)'}
-                        </label>
-                        <input
-                          type="text"
-                          value={scanDurationTarget}
-                          onChange={(e) => setScanDurationTarget(e.target.value)}
-                          placeholder="Contoh: 90 atau 1:30 (bebas atur berapa saja)"
-                          className="w-full sm:max-w-xs music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500"
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-neutral-500 mr-1">Preset cepat:</span>
-                        {[
-                          { label: '30 detik', val: '0:30' },
-                          { label: '1 menit', val: '1:00' },
-                          { label: '2 menit', val: '2:00' },
-                          { label: '3 menit', val: '3:00' },
-                          { label: '5 menit', val: '5:00' }
-                        ].map((preset) => (
-                          <button
-                            key={preset.label}
-                            type="button"
-                            onClick={() => setScanDurationTarget(preset.val)}
-                            className="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-neutral-300 text-[11px] cursor-pointer"
-                          >
-                            {preset.label}
-                          </button>
-                        ))}
-                      </div>
-                      <p className="text-[11px] text-neutral-500">
-                        {scanDurationMode === 'below'
-                          ? 'Hanya menampilkan audio yang durasinya lebih pendek dari durasi target.'
-                          : scanDurationMode === 'exact'
-                            ? 'Hanya menampilkan audio yang durasinya sama dengan durasi target (pembulatan ke detik terdekat).'
-                            : 'Hanya menampilkan audio yang durasinya lebih panjang dari durasi target.'}
-                      </p>
-                    </div>
-                  )}
-
-                  {scanDurationMode === 'range' && (
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div className="space-y-1">
-                          <label className="text-[11px] text-neutral-400 block">
-                            Durasi Minimal (detik atau mm:ss)
-                          </label>
-                          <input
-                            type="text"
-                            value={scanDurationMin}
-                            onChange={(e) => setScanDurationMin(e.target.value)}
-                            placeholder="Contoh: 0 atau 0:30"
-                            className="w-full music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[11px] text-neutral-400 block">
-                            Durasi Maksimal (detik atau mm:ss)
-                          </label>
-                          <input
-                            type="text"
-                            value={scanDurationMax}
-                            onChange={(e) => setScanDurationMax(e.target.value)}
-                            placeholder="Contoh: 180 atau 3:00 (bebas)"
-                            className="w-full music-input rounded-xl px-3 py-1.5 text-xs text-neutral-100 placeholder:text-neutral-500"
-                          />
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-neutral-500 mr-1">Preset cepat:</span>
-                        {[
-                          { label: '< 1 menit', min: '0', max: '1:00' },
-                          { label: '1 - 3 menit', min: '1:00', max: '3:00' },
-                          { label: '3 - 5 menit', min: '3:00', max: '5:00' },
-                          { label: '> 5 menit', min: '5:00', max: '' }
-                        ].map((preset) => (
-                          <button
-                            key={preset.label}
-                            type="button"
-                            onClick={() => {
-                              setScanDurationMin(preset.min);
-                              setScanDurationMax(preset.max);
-                            }}
-                            className="px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-neutral-300 text-[11px] cursor-pointer"
-                          >
-                            {preset.label}
-                          </button>
-                        ))}
-                      </div>
-                      <p className="text-[11px] text-neutral-500">
-                        Bebas atur berapa saja (detik atau format <code className="text-neutral-300">mm:ss</code> / <code className="text-neutral-300">hh:mm:ss</code>). Kosongkan salah satu jika hanya ingin batas minimal atau maksimal.
-                      </p>
-                    </div>
-                  )}
-                </div>
-            )}
-
-            {subTab === 'scan' && (
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.06]">
-                  <label className="text-[11px] text-neutral-400">Speed (Opsional):</label>
-                  <select
-                    value={scanSpeedValue}
-                    onChange={(e) => setScanSpeedValue(e.target.value)}
-                    className="music-input rounded-xl px-3 py-1 text-xs text-neutral-200"
-                  >
-                    <option value="" className="bg-[#181922]">Normal (tanpa speed)</option>
-                    <option value="0.8" className="bg-[#181922]">Bypass 25% (speed = 0.8)</option>
-                    <option value="0.667" className="bg-[#181922]">Bypass 50% (speed = 0.667)</option>
-                  </select>
-                </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-2.5">
-            {subTab === 'scan' && (
-              <button
-                type="button"
-                onClick={handleScanAudioJson}
-                disabled={isScanning}
-                className="px-5 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-black text-xs font-bold flex items-center gap-2 shadow-lg shadow-emerald-500/20 cursor-pointer"
-              >
-                {isScanning ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Scanning Audio...</span>
-                  </>
-                ) : (
-                  <>
-                    <FileJson className="w-3.5 h-3.5" />
-                    <span>Scan Audio (JSON)</span>
-                  </>
-                )}
-              </button>
-            )}
-
-            {subTab === 'moderate' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => handleArchiveByDate('dateFilter')}
-                  disabled={isArchivingByDate || (scanDateMode === 'all' && scanDurationMode === 'all')}
-                  title={
-                    scanDateMode === 'all' && scanDurationMode === 'all'
-                      ? 'Pilih filter Tanggal/Bulan atau Filter Durasi terlebih dahulu'
-                      : 'Arsipkan semua asset sesuai filter tanggal/bulan/durasi'
-                  }
-                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
-                >
-                  {isArchivingByDate ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Archive className="w-3.5 h-3.5" />
-                  )}
-                  <span>Archive Sesuai Filter</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleScanModerated}
-                  disabled={isScanningModerated}
-                  className="px-4 py-2.5 rounded-full bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-black text-xs font-bold flex items-center gap-2 cursor-pointer"
-                >
-                  {isScanningModerated ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Memindai Moderated...</span>
-                    </>
-                  ) : (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Scan Asset Moderated</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleArchiveModerated()}
-                  disabled={isArchiving}
-                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer"
-                >
-                  {isArchiving ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Memindai &amp; Mengarsipkan...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Archive className="w-3.5 h-3.5" />
-                      <span>Auto-Archive Langsung</span>
-                    </>
-                  )}
-                </button>
-              </>
-            )}
-
-            {subTab === 'permission' && inspectedPermissions && (
-              <div className="rounded-xl p-3.5 border border-amber-500/25 bg-black/30 space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-amber-300">
-                    Permission Aktif untuk Asset ID {inspectedPermissions.assetId} ({inspectedPermissions.permissions.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setInspectedPermissions(null)}
-                    className="text-[11px] text-neutral-400 hover:text-white cursor-pointer"
-                  >
-                    Tutup
-                  </button>
-                </div>
-                {inspectedPermissions.permissions.length === 0 ? (
-                  <p className="text-[11px] text-neutral-400">Belum ada permission tambahan yang tercatat pada asset ini.</p>
-                ) : (
-                  <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
-                    {inspectedPermissions.permissions.map((perm, idx) => (
-                      <div
-                        key={`${perm.subjectType}-${perm.subjectId}-${perm.action}-${idx}`}
-                        className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#0c0d12] border border-white/[0.06]"
+              {inspectedPermissions.permissions.length === 0 ? (
+                <p className="text-[11px] text-neutral-400">Belum ada permission tambahan yang tercatat pada asset ini.</p>
+              ) : (
+                <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                  {inspectedPermissions.permissions.map((perm, idx) => (
+                    <div
+                      key={`${perm.subjectType}-${perm.subjectId}-${perm.action}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#0c0d12] border border-white/[0.06]"
+                    >
+                      <span className="text-neutral-200 font-mono text-[11px]">
+                        {perm.subjectType} ID: {perm.subjectId} • <span className="text-emerald-300">{perm.action}</span>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isRevoking}
+                        onClick={() =>
+                          handleRevokePermissions({
+                            assetId: inspectedPermissions.assetId,
+                            subjectType: (perm.subjectType as PermissionSubjectType) || 'Universe',
+                            subjectId: perm.subjectId,
+                            action: perm.action === 'Edit' ? 'Edit' : 'Use'
+                          })
+                        }
+                        className="px-2.5 py-0.5 rounded-md bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-[10px] font-semibold cursor-pointer disabled:opacity-45"
                       >
-                        <span className="text-neutral-200 font-mono text-[11px]">
-                          {perm.subjectType} ID: {perm.subjectId} • <span className="text-emerald-300">{perm.action}</span>
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isRevoking}
-                          onClick={() =>
-                            handleRevokePermissions({
-                              assetId: inspectedPermissions.assetId,
-                              subjectType: (perm.subjectType as PermissionSubjectType) || 'Universe',
-                              subjectId: perm.subjectId,
-                              action: perm.action === 'Edit' ? 'Edit' : 'Use'
-                            })
-                          }
-                          className="px-2.5 py-0.5 rounded-md bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-[10px] font-semibold cursor-pointer disabled:opacity-45"
-                        >
-                          Cabut
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {subTab === 'permission' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => handleCheckPermissions(effectiveAssetIds[0])}
-                  disabled={isCheckingPerm || effectiveAssetIds.length === 0}
-                  title="Cek daftar Universe/User/Group yang memiliki permission pada asset pertama yang dipilih"
-                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-amber-300 hover:text-amber-200 border-amber-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
-                >
-                  {isCheckingPerm ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <ListChecks className="w-3.5 h-3.5" />
-                  )}
-                  <span>Cek Permission</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleRevokePermissions()}
-                  disabled={isRevoking || effectiveAssetIds.length === 0 || parsedTargetIds.length === 0}
-                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
-                >
-                  {isRevoking ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <XCircle className="w-3.5 h-3.5" />
-                  )}
-                  <span>Cabut Permission ({effectiveAssetIds.length})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleArchiveByDate('selected')}
-                  disabled={isArchivingByDate || effectiveAssetIds.length === 0}
-                  className="btn-glass px-4 py-2.5 text-xs font-semibold text-rose-300 hover:text-rose-200 border-rose-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-45"
-                >
-                  {isArchivingByDate ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Archive className="w-3.5 h-3.5" />
-                  )}
-                  <span>Archive Terpilih ({effectiveAssetIds.length})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleGrantPermissions}
-                  disabled={isGranting || effectiveAssetIds.length === 0 || parsedTargetIds.length === 0}
-                  className="px-5 py-2.5 rounded-full bg-[#f59e0b] hover:bg-[#d97706] disabled:opacity-45 text-black font-bold text-xs flex items-center gap-2 shadow-lg shadow-[#f59e0b]/25 cursor-pointer"
-                >
-                  {isGranting ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Menerapkan Permission...</span>
-                    </>
-                  ) : (
-                    <>
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>Terapkan Permission Sekarang</span>
-                    </>
-                  )}
-                </button>
-              </>
-            )}
-          </div>
+                        Cabut
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

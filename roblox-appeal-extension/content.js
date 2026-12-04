@@ -440,7 +440,6 @@
     return false;
   });
 
-  // Reset running flag if page was reloaded mid-run
   chrome.storage.local.get([STATE_KEY], (res) => {
     if (res?.[STATE_KEY]?.status === 'running') {
       saveState({ status: 'idle', message: 'Siap dijalankan di halaman Violations & Appeals.' });
