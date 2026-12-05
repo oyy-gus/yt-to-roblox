@@ -291,6 +291,7 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
       let cursor: string | undefined = append ? nextPageToken : undefined;
       let pages = 0;
       const accumulated: CreatorAssetItem[] = [];
+      const seenIds = new Set<string>();
 
       do {
         const res = await fetch(`${getNormalizedApiUrl()}/roblox/assets/list`, {
@@ -313,12 +314,21 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
         }
 
         const fetched: CreatorAssetItem[] = json.data?.assets || [];
-        accumulated.push(...fetched);
+        for (const item of fetched) {
+          if (!seenIds.has(item.assetId)) {
+            seenIds.add(item.assetId);
+            accumulated.push(item);
+          }
+        }
         cursor = json.data?.nextPageToken;
         pages++;
       } while (cursor && pages < 20);
 
-      setAssets(prev => (append ? [...prev, ...accumulated] : accumulated));
+      setAssets(prev => {
+        if (!append) return accumulated;
+        const existingIds = new Set(prev.map(a => a.assetId));
+        return [...prev, ...accumulated.filter(a => !existingIds.has(a.assetId))];
+      });
       setNextPageToken(cursor);
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal mengambil daftar asset Roblox.');
@@ -329,6 +339,9 @@ export default function RobloxPermissionManager({ robloxConfig, setRobloxConfig 
 
   const isAssetModeratedItem = (asset: CreatorAssetItem): boolean => {
     if (asset.playable === true) return false;
+    if (asset.playable === false && (asset.state === 'Unknown' || asset.moderationState === 'UNKNOWN')) {
+      return true;
+    }
     const mod = (asset.moderationState || '').toUpperCase();
     return mod.includes('REJECTED') || mod.includes('MODERATED');
   };

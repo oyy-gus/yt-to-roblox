@@ -36,7 +36,8 @@ const assetDetailCache = new Map<string, CacheEntry<RobloxAssetDetailSnapshot>>(
 async function fetchWithRetry(
   url: string,
   options: RequestInit = {},
-  maxRetries = 4
+  maxRetries = 4,
+  timeoutMs = 8000
 ): Promise<Response> {
   let lastRes: Response | null = null;
   let lastErr: any = null;
@@ -45,7 +46,7 @@ async function fetchWithRetry(
     try {
       const res = await fetch(url, {
         ...options,
-        signal: options.signal || AbortSignal.timeout(8000)
+        signal: options.signal || AbortSignal.timeout(timeoutMs)
       });
       if (res.status !== 429 && res.status < 500) {
         return res;
@@ -665,9 +666,8 @@ export async function listCreatorAssets({
   const enrichAssetDetails = async (items: CreatorAssetItem[]): Promise<CreatorAssetItem[]> => {
     const out: CreatorAssetItem[] = [];
     const batchSize = 6;
-    for (let i = 0; i < items.length; i += batchSize) {
-      const batch = items.slice(i, i + batchSize);
-      const resolved = await Promise.all(
+    const resolveBatch = async (batch: CreatorAssetItem[], allowUnknownFallback: boolean) => {
+      return Promise.all(
         batch.map(async (asset) => {
           let modState = asset.moderationState;
           let state = asset.state || 'Active';
@@ -677,34 +677,75 @@ export async function listCreatorAssets({
           let playable: boolean | null | undefined = asset.playable;
 
           const detail = await fetchRobloxAssetDetail(asset.assetId, authHeaders);
+          if (!detail && !allowUnknownFallback) {
+            return { asset, resolved: false };
+          }
+
           if (detail) {
             if (detail.moderationState) modState = detail.moderationState;
             if (detail.state) state = detail.state;
             if (detail.displayName) displayName = detail.displayName;
             if (detail.revisionId) revisionId = detail.revisionId;
             if (detail.updatedTime) updatedTime = detail.updatedTime;
+          } else {
+            modState = 'UNKNOWN';
+            state = 'Unknown';
           }
 
-          if (asset.assetType.toLowerCase() === 'audio' && isAssetModerated(modState)) {
+          if (
+            asset.assetType.toLowerCase() === 'audio' &&
+            (isAssetModerated(modState) || !detail)
+          ) {
             playable = await isRobloxAudioPlayable(asset.assetId, authHeaders);
           }
 
           return {
-            ...asset,
-            displayName,
-            moderationState: modState,
-            state,
-            revisionId,
-            updatedTime,
-            playable
+            resolved: true,
+            asset: {
+              ...asset,
+              displayName,
+              moderationState: modState,
+              state,
+              revisionId,
+              updatedTime,
+              playable
+            }
           };
         })
       );
-      out.push(...resolved);
+    };
+
+    const retryQueue: Array<{ index: number; asset: CreatorAssetItem }> = [];
+
+    for (let i = 0; i < items.length; i += batchSize) {
+      const batch = items.slice(i, i + batchSize);
+      const resolved = await resolveBatch(batch, false);
+      for (const entry of resolved) {
+        if (entry.resolved) {
+          out.push(entry.asset);
+        } else {
+          const idx = out.length;
+          out.push(entry.asset);
+          retryQueue.push({ index: idx, asset: entry.asset });
+        }
+      }
       if (i + batchSize < items.length) {
         await new Promise(r => setTimeout(r, 60));
       }
     }
+
+    if (retryQueue.length > 0) {
+      const retryBatchSize = 3;
+      for (let i = 0; i < retryQueue.length; i += retryBatchSize) {
+        await new Promise(r => setTimeout(r, 250));
+        const slice = retryQueue.slice(i, i + retryBatchSize);
+        const retried = await resolveBatch(slice.map(s => s.asset), true);
+        for (let j = 0; j < retried.length; j++) {
+          out[slice[j].index] = retried[j].asset;
+        }
+      }
+    }
+
     return out;
   };
 
@@ -921,10 +962,10 @@ export async function isRobloxAudioPlayable(
         endpoint.url,
         {
           method: 'GET',
-          headers: endpoint.headers,
-          signal: AbortSignal.timeout(6000)
+          headers: endpoint.headers
         },
-        2
+        2,
+        6000
       );
 
       if (res.status === 403 || res.status === 404 || res.status === 409 || res.status === 410) {
@@ -1668,6 +1709,7 @@ export async function scanCreatorAudioAssets({
   }
 
   const allAudioAssets: CreatorAssetItem[] = [];
+  const seenAssetIds = new Set<string>();
   let pageToken: string | undefined = undefined;
   let pages = 0;
 
@@ -1681,7 +1723,12 @@ export async function scanCreatorAudioAssets({
       pageToken,
       maxPageSize: 100
     });
-    allAudioAssets.push(...page.assets);
+    for (const asset of page.assets) {
+      if (!seenAssetIds.has(asset.assetId)) {
+        seenAssetIds.add(asset.assetId);
+        allAudioAssets.push(asset);
+      }
+    }
     pageToken = page.nextPageToken;
     pages++;
   } while (pageToken && pages < 20);
@@ -1714,20 +1761,25 @@ export async function scanCreatorAudioAssets({
         let modState = asset.moderationState;
         let state = asset.state || 'Active';
         let name = asset.displayName;
+        let playable = asset.playable;
 
-        const detail = await fetchRobloxAssetDetail(asset.assetId, authHeaders);
-        if (detail) {
-          if (detail.moderationState) modState = detail.moderationState;
-          if (detail.state) state = detail.state;
-          if (detail.displayName) name = detail.displayName;
+        if (state === 'Unknown' || modState === 'UNKNOWN') {
+          const detail = await fetchRobloxAssetDetail(asset.assetId, authHeaders);
+          if (detail) {
+            if (detail.moderationState) modState = detail.moderationState;
+            if (detail.state) state = detail.state;
+            if (detail.displayName) name = detail.displayName;
+          }
         }
 
         const isArchived = String(state || '').toLowerCase() === 'archived';
         if (isArchived) {
           return { status: 'moderated' };
         }
-        if (isAssetModerated(modState)) {
-          const playable = await isRobloxAudioPlayable(asset.assetId, authHeaders);
+        if (isAssetModerated(modState) || state === 'Unknown') {
+          if (playable === undefined || playable === null) {
+            playable = await isRobloxAudioPlayable(asset.assetId, authHeaders);
+          }
           if (!playable) {
             return { status: 'moderated' };
           }
